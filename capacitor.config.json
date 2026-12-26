@@ -1,0 +1,7 @@
+{
+  "appId": "com.abdalqasha.beamduel",
+  "appName": "Beam Duel",
+  "webDir": "www",
+  "backgroundColor": "#1b1424",
+  "ios": { "contentInset": "never", "scrollEnabled": false, "allowsLinkPreview": false }
+}

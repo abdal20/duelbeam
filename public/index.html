@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1b1424">
+<meta name="description" content="Phone laser tag for two. Point your camera, tag your friend.">
+<title>Beam Duel</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+<script type="importmap">{"imports":{"three":"/vendor/three/three.module.js","three/addons/":"/vendor/addons/"}}</script>
+</head>
+<body data-screen="home">
+<video id="camera" playsinline muted autoplay></video>
+<div id="tint"></div>
+<canvas id="overlay"></canvas>
+<canvas id="scene"></canvas>
+<div id="hurt"></div>
+<div id="frost"></div>
+<div id="boost"></div>
+<div id="blind"></div>
+
+<section id="home" class="screen">
+  <header>
+    <h1><span>Beam</span><span>Duel</span></h1>
+    <p>Your phone is the blaster.<br>Your friend is the target.</p>
+  </header>
+  <form id="homeForm" autocomplete="off">
+    <p class="note" id="homeNote" role="status"></p>
+    <input id="name" aria-label="Your name" placeholder="Your name" maxlength="14" enterkeyhint="done">
+    <button class="primary" id="create" type="button">Start a duel</button>
+    <div class="join">
+      <input id="code" aria-label="Duel code" placeholder="Friend’s code" maxlength="4" autocapitalize="characters" spellcheck="false">
+      <button id="join" type="submit">Join</button>
+    </div>
+    <div class="row">
+      <button id="solo" type="button">Fight drones</button>
+      <button id="armoryOpen" type="button">Armory</button>
+    </div>
+    <p class="safety">Stand still and only aim at people who agreed to play. <button type="button" id="rulesOpen">Safety rules</button> <a href="/privacy.html">Privacy</a></p>
+  </form>
+</section>
+
+<section id="armory" class="screen">
+  <div class="top">
+    <h2 id="gunName"></h2>
+    <button id="armoryClose" type="button">Done</button>
+  </div>
+  <div class="panel">
+    <p id="gunBlurb"></p>
+    <dl id="stats"></dl>
+    <div id="kinds" role="group" aria-label="Type of blaster"><button type="button" data-classic="1">Classic</button><button type="button" data-classic="">Exotic</button></div>
+    <div id="guns" role="group" aria-label="Blasters"></div>
+    <button class="primary" id="equip" type="button"></button>
+    <div id="finishes" role="group" aria-label="Color"></div>
+  </div>
+</section>
+
+<section id="lobby" class="screen">
+  <div class="sheet">
+    <p id="lobbyTitle">Send this code to your friend</p>
+    <div class="invite"><strong id="roomCode"></strong><canvas id="qr" role="img" aria-label="QR code to join this duel"></canvas></div>
+    <ul id="lobbyPlayers"></ul>
+    <p class="note" id="lobbyNote" role="status"></p>
+    <button class="primary" id="ready">I'm ready</button>
+    <div class="row three">
+      <button id="lobbyArmory">Armory</button>
+      <button id="share">Share link</button>
+      <button class="leave">Leave</button>
+    </div>
+  </div>
+</section>
+
+<section id="hud">
+  <div class="bars">
+    <div class="bar mine"><span id="myName"></span><i><b id="myHp"></b><u id="myShield"></u></i><em id="myScore"></em></div>
+    <div id="clock"></div>
+    <div class="bar theirs"><span id="foeName"></span><i><b id="foeHp"></b><u id="foeShield"></u></i><em id="foeScore"></em></div>
+  </div>
+  <div id="combo"></div>
+  <button id="quit" class="leave" aria-label="Leave the game">✕</button>
+  <div id="cross"><i></i><i></i><i></i><i></i></div>
+  <div id="hitmark"></div>
+  <div id="arrow"></div>
+  <p id="hint" role="status"></p>
+  <pre id="debug" hidden></pre>
+  <div class="gear">
+    <button id="over"><b></b><span>Boost</span></button>
+    <button id="shield">Shield</button>
+    <button id="flash">Flash</button>
+    <button id="zoom">1×</button>
+  </div>
+  <div class="trigger">
+    <button id="swap"></button>
+    <button id="fire" aria-label="Fire"><span id="ammo"></span></button>
+    <button id="reload">Reload</button>
+  </div>
+</section>
+
+<section id="banner" role="status"><strong></strong><span></span></section>
+
+<section id="end" class="screen">
+  <div class="sheet">
+    <h2 id="endTitle"></h2>
+    <p id="endText"></p>
+    <button class="primary" id="again">Play again</button>
+    <div class="row">
+      <button id="endArmory">Armory</button>
+      <button class="leave">Leave</button>
+    </div>
+  </div>
+</section>
+<section id="rules" role="dialog" aria-modal="true" aria-labelledby="rulesTitle" hidden>
+  <div class="sheet">
+    <h2 id="rulesTitle">Play safe</h2>
+    <ul>
+      <li>Stand in one place. Don’t walk or run while you look at the screen.</li>
+      <li>Clear the floor around you. Stay away from stairs, roads and water.</li>
+      <li>Play in a private place, only with people who agreed to play. Ask a parent first if a child is playing.</li>
+      <li>The flash fills the screen with bright light. Don’t play if bright flashes are a problem for you.</li>
+    </ul>
+    <button class="primary" id="rulesOk" type="button">I understand</button>
+    <button id="rulesBack" type="button">Back</button>
+  </div>
+</section>
+<script type="module" src="/js/main.js"></script>
+</body>
+</html>

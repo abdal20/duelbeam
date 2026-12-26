@@ -1,0 +1,366 @@
+import { createServer } from 'node:http';
+import { createReadStream } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
+import { brotliCompress, constants } from 'node:zlib';
+import { promisify } from 'node:util';
+import { randomBytes, randomInt } from 'node:crypto';
+import { extname, join, normalize, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { WebSocketServer } from 'ws';
+import {
+  WEAPONS, MAX_HP, SHIELD_HP, ROUND_MS, WINS_NEEDED, OVER_MS, CHILL_MS, CHILL_SLOW,
+  damageFor, fullAmmo, cleanLoadout, cleanFinish,
+} from './public/js/rules.js';
+
+const squeeze = promisify(brotliCompress);
+const SQUEEZED = new Set(['.html', '.css', '.js', '.mjs', '.wasm', '.svg', '.onnx', '.task']);
+const ROOT = fileURLToPath(new URL('.', import.meta.url));
+const MOUNTS = [
+  ['/vendor/addons/', join(ROOT, 'node_modules/three/examples/jsm')],
+  ['/vendor/qr/', join(ROOT, 'node_modules/qrcode-generator/dist')],
+  ['/vendor/three/', join(ROOT, 'node_modules/three/build')],
+  ['/vendor/ort/', join(ROOT, 'node_modules/onnxruntime-web/dist')],
+  ['/vendor/vision/', join(ROOT, 'node_modules/@mediapipe/tasks-vision')],
+  ['/vendor/font/', join(ROOT, 'node_modules/@fontsource/barlow-condensed/files')],
+  ['/', join(ROOT, 'public')],
+];
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.wasm': 'application/wasm',
+  '.woff2': 'font/woff2',
+  '.svg': 'image/svg+xml',
+};
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:",
+  "style-src 'self' 'unsafe-inline'",
+  "connect-src 'self' ws: wss: blob: data:",
+  "worker-src 'self' blob:",
+  "img-src 'self' data: blob:",
+  "media-src 'self' blob:",
+].join('; ');
+const COUNTDOWN_MS = 3500;
+const ROUND_END_MS = 3500;
+const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+const JITTER_MS = 300;
+
+export function startServer(port = 3000, options = {}) {
+  const countdownMs = options.countdownMs ?? COUNTDOWN_MS;
+  const roundEndMs = options.roundEndMs ?? ROUND_END_MS;
+  const roundMs = options.roundMs ?? ROUND_MS;
+  const matchGraceMs = options.matchGraceMs ?? 25000;
+  const lobbyGraceMs = options.lobbyGraceMs ?? 180000;
+  const rooms = new Map();
+  const packed = new Map();
+
+  const pack = (file, info) => {
+    const key = `${file}:${info.mtimeMs}:${info.size}`;
+    if (!packed.has(key)) {
+      const job = readFile(file).then((data) => squeeze(data, { params: { [constants.BROTLI_PARAM_QUALITY]: info.size > 1e6 ? 5 : 8 } }));
+      job.catch(() => packed.delete(key));
+      packed.set(key, job);
+    }
+    return packed.get(key);
+  };
+
+  const http = createServer(async (req, res) => {
+    let path;
+    try {
+      path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    } catch {
+      res.writeHead(400).end();
+      return;
+    }
+    if (path === '/') path = '/index.html';
+    const [prefix, dir] = MOUNTS.find(([p]) => path.startsWith(p));
+    const file = normalize(join(dir, path.slice(prefix.length)));
+    try {
+      if (!file.startsWith(dir + sep)) throw new Error('outside');
+      const info = await stat(file);
+      if (!info.isFile()) throw new Error('not a file');
+      const small = SQUEEZED.has(extname(file)) && /\bbr\b/.test(req.headers['accept-encoding'] ?? '') ? await pack(file, info) : null;
+      res.writeHead(200, {
+        'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream',
+        'Content-Length': small?.length ?? info.size,
+        ...(small && { 'Content-Encoding': 'br' }),
+        Vary: 'Accept-Encoding',
+        'X-Full-Size': info.size,
+        'Content-Security-Policy': CSP,
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': prefix === '/' && !path.startsWith('/models/') ? 'no-cache' : 'public, max-age=604800, no-transform',
+      });
+      if (req.method === 'HEAD') res.end();
+      else if (small) res.end(small);
+      else createReadStream(file).on('error', () => res.destroy()).pipe(res);
+    } catch {
+      res.writeHead(404).end('Not found');
+    }
+  });
+
+  const send = (p, msg) => {
+    if (p.ws?.readyState === 1) p.ws.send(JSON.stringify(msg));
+  };
+  const broadcast = (room, msg) => room.players.forEach((p) => send(p, msg));
+
+  const sync = (room) => {
+    const players = room.players.map((p) => ({
+      id: p.id, name: p.name, hp: p.hp, shield: p.shield, score: p.score,
+      online: !!p.ws, ready: p.ready, shieldUsed: p.shieldUsed, flashUsed: p.flashUsed,
+      charge: p.charge, over: Math.max(0, p.overUntil - Date.now()), finish: p.finish,
+    }));
+    const endsIn = Math.max(0, room.endsAt - Date.now());
+    room.players.forEach((p) => send(p, {
+      t: 'state', code: room.code, phase: room.phase, round: room.round, endsIn, winner: room.winner, you: p.id, players,
+    }));
+  };
+
+  const setPhase = (room, phase, ms = 0, next = null) => {
+    clearTimeout(room.timer);
+    room.phase = phase;
+    room.endsAt = Date.now() + ms;
+    room.timer = next ? setTimeout(next, ms) : null;
+  };
+
+  const startRound = (room) => {
+    room.winner = null;
+    for (const p of room.players) {
+      Object.assign(p, {
+        hp: MAX_HP, shield: 0, shieldUsed: false, flashUsed: false, ready: false,
+        ammo: fullAmmo(), readyAt: {}, nextFire: 0, chillUntil: 0, overUntil: 0,
+      });
+    }
+    setPhase(room, 'countdown', countdownMs, () => {
+      setPhase(room, 'live', roundMs, () => {
+        const [a, b] = room.players;
+        endRound(room, a.hp === b.hp ? null : a.hp > b.hp ? a : b);
+      });
+      sync(room);
+    });
+    sync(room);
+  };
+
+  const endRound = (room, winner) => {
+    if (winner) winner.score += 1;
+    room.winner = winner?.id ?? null;
+    if (winner && winner.score >= WINS_NEEDED) {
+      setPhase(room, 'matchEnd');
+    } else {
+      setPhase(room, 'roundEnd', roundEndMs, () => {
+        room.round += 1;
+        startRound(room);
+      });
+    }
+    sync(room);
+  };
+
+  const toLobby = (room) => {
+    setPhase(room, 'lobby');
+    room.round = 1;
+    room.winner = null;
+    room.players.forEach((p) => Object.assign(p, { score: 0, charge: 0, overUntil: 0, ready: false, hp: MAX_HP, shield: 0 }));
+    sync(room);
+  };
+
+  const removePlayer = (room, p) => {
+    clearTimeout(p.grace);
+    room.players = room.players.filter((x) => x !== p);
+    if (!room.players.length) {
+      clearTimeout(room.timer);
+      rooms.delete(room.code);
+      return;
+    }
+    broadcast(room, { t: 'left', name: p.name });
+    toLobby(room);
+  };
+
+  const inMatch = (room) => ['countdown', 'live', 'roundEnd', 'paused'].includes(room.phase);
+
+  const dropped = (room, p) => {
+    p.ws = null;
+    p.ready = false;
+    const playing = inMatch(room);
+    if (playing) setPhase(room, 'paused');
+    p.grace = setTimeout(() => removePlayer(room, p), playing ? matchGraceMs : lobbyGraceMs);
+    sync(room);
+  };
+
+  const cleanName = (name) => String(name ?? '').replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 14) || 'Player';
+
+  const addPlayer = (room, ws, name) => {
+    const id = room.players.some((p) => p.id === 1) ? 2 : 1;
+    const p = {
+      id, ws, name: cleanName(name), token: randomBytes(16).toString('hex'), score: 0, hp: MAX_HP, shield: 0,
+      ready: false, shieldUsed: false, flashUsed: false, ammo: fullAmmo(), readyAt: {}, nextFire: 0,
+      chillUntil: 0, overUntil: 0, charge: 0, loadout: cleanLoadout(), finish: 'bone',
+    };
+    room.players.push(p);
+    ws.room = room;
+    ws.player = p;
+    send(p, { t: 'joined', code: room.code, token: p.token });
+    sync(room);
+  };
+
+  const enter = (ws, msg) => {
+    const fail = (error) => ws.send(JSON.stringify({ t: 'error', error }));
+    if (msg.t === 'create') {
+      if (rooms.size >= 2000) return fail('The server is full. Try again soon.');
+      let code;
+      do code = Array.from({ length: 4 }, () => LETTERS[randomInt(LETTERS.length)]).join('');
+      while (rooms.has(code));
+      const room = { code, players: [], phase: 'lobby', round: 1, endsAt: 0, timer: null, winner: null };
+      rooms.set(code, room);
+      return addPlayer(room, ws, msg.name);
+    }
+    ws.tries = (ws.tries ?? 0) + 1;
+    if (ws.tries > 15) return ws.close();
+    const room = rooms.get(String(msg.code ?? '').toUpperCase());
+    if (msg.t === 'join') {
+      if (!room) return fail('No duel has that code. Check the four letters.');
+      if (room.players.length >= 2) return fail('That duel already has two players.');
+      return addPlayer(room, ws, msg.name);
+    }
+    if (msg.t === 'resume') {
+      const p = room?.players.find((x) => x.token === msg.token);
+      if (!p) return ws.send(JSON.stringify({ t: 'expired' }));
+      clearTimeout(p.grace);
+      const old = p.ws;
+      p.ws = ws;
+      ws.room = room;
+      ws.player = p;
+      if (old && old !== ws) {
+        old.player = null;
+        old.close();
+      }
+      if (room.phase === 'paused' && room.players.every((x) => x.ws)) startRound(room);
+      else sync(room);
+    }
+  };
+
+  const fire = (room, p, msg) => {
+    if (!p.loadout.includes(msg.w)) return;
+    const weapon = WEAPONS[msg.w];
+    const now = Date.now();
+    if (now < p.nextFire - JITTER_MS || now < (p.readyAt[msg.w] ?? 0) - JITTER_MS || p.ammo[msg.w] <= 0) return;
+    p.nextFire = Math.max(now, p.nextFire) + weapon.interval * (now < p.chillUntil ? CHILL_SLOW : 1);
+    p.ammo[msg.w] -= 1;
+    const target = room.players.find((x) => x !== p);
+    const damage = damageFor(msg.w, msg.z, msg.n, now < p.overUntil);
+    send(target, { t: 'incoming', hit: damage > 0, w: msg.w });
+    if (!damage) return;
+    const absorbed = weapon.pierce ? 0 : Math.min(target.shield, damage);
+    target.shield -= absorbed;
+    const taken = Math.min(target.hp, damage - absorbed);
+    target.hp -= taken;
+    const healed = weapon.leech ? Math.min(MAX_HP - p.hp, Math.round(taken * weapon.leech)) : 0;
+    p.hp += healed;
+    if (weapon.chill) target.chillUntil = now + CHILL_MS;
+    if (now >= p.overUntil) p.charge = Math.min(100, p.charge + damage * 0.8);
+    if (now >= target.overUntil) target.charge = Math.min(100, target.charge + damage * 0.4);
+    broadcast(room, {
+      t: 'hit', by: p.id, w: msg.w, damage, zone: msg.z, absorbed, healed, chill: !!weapon.chill, broke: absorbed > 0 && target.shield === 0,
+    });
+    if (target.hp === 0) endRound(room, p);
+    else sync(room);
+  };
+
+  const handle = (ws, msg) => {
+    const { room, player: p } = ws;
+    if (!p) return enter(ws, msg);
+    if (msg.t === 'leave') {
+      ws.player = null;
+      ws.room = null;
+      return removePlayer(room, p);
+    }
+    if (msg.t === 'ready' && ['lobby', 'matchEnd'].includes(room.phase)) {
+      p.ready = true;
+      p.loadout = cleanLoadout(msg.loadout);
+      p.finish = cleanFinish(msg.finish);
+      if (room.players.length === 2 && room.players.every((x) => x.ready && x.ws)) {
+        room.players.forEach((x) => { x.score = 0; x.charge = 0; });
+        room.round = 1;
+        return startRound(room);
+      }
+      return sync(room);
+    }
+    if (room.phase !== 'live') return;
+    if (msg.t === 'fire') return fire(room, p, msg);
+    if (msg.t === 'reload' && Object.hasOwn(WEAPONS, msg.w)) {
+      p.ammo[msg.w] = WEAPONS[msg.w].mag;
+      p.readyAt[msg.w] = Date.now() + WEAPONS[msg.w].reload;
+      return;
+    }
+    if (msg.t === 'shield' && !p.shieldUsed) {
+      p.shieldUsed = true;
+      p.shield = SHIELD_HP;
+      return sync(room);
+    }
+    if (msg.t === 'over' && p.charge >= 100) {
+      p.charge = 0;
+      p.overUntil = Date.now() + OVER_MS;
+      broadcast(room, { t: 'over', by: p.id });
+      return sync(room);
+    }
+    if (msg.t === 'flash' && !p.flashUsed) {
+      p.flashUsed = true;
+      broadcast(room, { t: 'flash', by: p.id });
+      sync(room);
+    }
+  };
+
+  const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload: 1024 });
+  wss.on('connection', (ws) => {
+    ws.alive = true;
+    ws.on('pong', () => { ws.alive = true; });
+    ws.on('error', () => {});
+    ws.on('message', (raw) => {
+      let msg;
+      try {
+        msg = JSON.parse(raw);
+      } catch {
+        return;
+      }
+      if (msg && typeof msg === 'object') handle(ws, msg);
+    });
+    ws.on('close', () => {
+      if (ws.player) dropped(ws.room, ws.player);
+    });
+  });
+  const heartbeat = setInterval(() => {
+    wss.clients.forEach((ws) => {
+      if (!ws.alive) return ws.terminate();
+      ws.alive = false;
+      ws.ping();
+    });
+  }, 8000);
+
+  return new Promise((resolve, reject) => {
+    http.once('error', (error) => {
+      clearInterval(heartbeat);
+      reject(error);
+    });
+    wss.on('error', () => {});
+    http.listen(port, () => resolve({
+      port: http.address().port,
+      rooms,
+      close: () => {
+        clearInterval(heartbeat);
+        wss.clients.forEach((ws) => ws.terminate());
+        rooms.forEach((room) => {
+          clearTimeout(room.timer);
+          room.players.forEach((p) => clearTimeout(p.grace));
+        });
+        wss.close();
+        http.close();
+        setTimeout(() => rooms.forEach((r) => r.players.forEach((p) => clearTimeout(p.grace))), 50);
+      },
+    }));
+  });
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const { port } = await startServer(Number(process.env.PORT) || 3000);
+  console.log(`Beam Duel is running on http://localhost:${port}`);
+}
