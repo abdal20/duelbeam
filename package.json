@@ -9,9 +9,10 @@
   "scripts": {
     "play": "node play.js",
     "start": "node server.js",
-    "ios": "node build-app.js && cap sync ios && cap open ios",
-    "build:ios": "node build-app.js && cap sync ios",
-    "test": "node --test"
+    "ios": "cap sync ios && cap open ios",
+    "build:ios": "cap sync ios",
+    "test": "node --test",
+    "capacitor:copy:before": "node build-app.js"
   },
   "dependencies": {
     "@fontsource/barlow-condensed": "^6.0.0",

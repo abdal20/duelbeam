@@ -820,7 +820,7 @@ export function makeDrone(kind) {
 }
 
 export function makePickup(kind) {
-  const color = kind === 'heal' ? 0x6ef2a0 : 0xffd23e;
+  const color = { heal: 0x6ef2a0, mega: 0xff6fb5 }[kind] ?? 0xffd23e;
   const group = new THREE.Group();
   const material = light(color);
   if (kind === 'heal') {

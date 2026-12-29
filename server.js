@@ -212,8 +212,8 @@ export function startServer(port = 3000, options = {}) {
     return code;
   };
 
-  const openWorld = (online) => {
-    const world = new World(newCode(), { ...options.world, online, onEmpty: (w) => worlds.delete(w.code) });
+  const openWorld = (online, map) => {
+    const world = new World(newCode(), { ...options.world, online, map, onEmpty: (w) => worlds.delete(w.code) });
     worlds.set(world.code, world);
     return world;
   };
@@ -233,7 +233,7 @@ export function startServer(port = 3000, options = {}) {
       if (world.full) return fail('That world is full. Try again in a moment.');
     } else if (msg.how !== 'create') return undefined;
     if (!world && worlds.size >= 150) return fail('The server is full. Try again soon.');
-    world ??= openWorld(msg.how === 'online');
+    world ??= openWorld(msg.how === 'online', msg.how === 'online' ? 'harbor' : msg.map);
     return seat(ws, world, world.add({ ws, name: cleanName(msg.name), loadout: msg.loadout, finish: msg.finish }));
   };
 

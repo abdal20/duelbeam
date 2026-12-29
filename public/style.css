@@ -158,8 +158,12 @@ h2.lost { color: var(--coral); }
 #fire.empty { border-color: var(--coral); }
 
 #debug { position: absolute; left: 12px; top: 130px; font: 12px/1.35 ui-monospace, monospace; color: #fff; background: #000a; padding: 6px; pointer-events: none; }
-#radar, #board, #worldCode, #stick, #motion, #feed { display: none; }
-[data-mode=world] :is(#radar, #board, #stick, #motion, #feed) { display: block; }
+#maps { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: -4px; }
+#maps button { padding: 8px; }
+#maps small { display: block; font-size: 14px; line-height: 1.15; color: var(--dim); }
+#maps button[aria-pressed=true] { border-color: var(--sky); box-shadow: 0 0 0 1px var(--sky); }
+#radar, #board, #worldCode, #stick, #motion, #feed, #jump { display: none; }
+[data-mode=world] :is(#radar, #board, #stick, #motion, #feed, #jump) { display: block; }
 [data-mode=world] #worldCode:not([hidden]) { display: block; }
 [data-mode=world] :is(.theirs, #flash, #relock) { display: none; }
 [data-mode=world] :is(#camera, #tint) { visibility: hidden; }
@@ -176,6 +180,7 @@ h2.lost { color: var(--coral); }
 #feed { position: absolute; top: calc(var(--top) + 146px); left: 16px; right: 16px; font-size: 16px; line-height: 1.3; text-shadow: 0 1px 3px #000, 0 0 6px #000; pointer-events: none; }
 #feed .mine { color: var(--lime); }
 #stick { position: absolute; left: 20px; bottom: calc(var(--bottom) + 10px); width: 136px; height: 136px; border-radius: 50%; background: #1b142488; border: 3px solid #f4eee266; touch-action: none; }
+#jump { position: absolute; right: 140px; bottom: calc(var(--bottom) + 8px); width: 78px; height: 78px; padding: 0; border-radius: 50%; border: 4px solid var(--sky); background: #1b1424cc; touch-action: none; }
 #knob { position: absolute; left: 50%; top: 50%; width: 62px; height: 62px; margin: -31px; border-radius: 50%; background: var(--bone); opacity: .85; pointer-events: none; }
 [data-mode=world] .gear { bottom: calc(var(--bottom) + 164px); grid-template-columns: repeat(2, 72px); gap: 8px; }
 [data-mode=world] .gear button { width: 72px; min-height: 44px; font-size: 16px; }

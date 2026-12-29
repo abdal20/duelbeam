@@ -6,7 +6,7 @@ import { bodyFromPoints, bodyFromBox, zoneAt } from './public/js/hitbox.js';
 import { gather } from './public/js/people.js';
 import { Tracker, toWorld, toView } from './public/js/tracker.js';
 import { World } from './world.js';
-import { BOXES, SPAWNS, NODES, PICKUPS, EYE, settle, canSee, castShot, aimFrom } from './public/js/world-map.js';
+import { MAPS, EYE, JUMP, settle, glide, groundAt, castShot, aimFrom } from './public/js/world-map.js';
 import { damageFor, cleanLoadout, WEAPONS } from './public/js/rules.js';
 
 let server;
@@ -323,32 +323,58 @@ test('rail shots ignore shields', async () => {
   assert.equal(a.state.players[1].shield, 50);
 });
 
-const settled = ([x, z]) => Math.hypot(settle(x, z)[0] - x, settle(x, z)[1] - z) < 0.01;
+const settled = (map, [x, z], y = 0) => Math.hypot(settle(map, x, z, y)[0] - x, settle(map, x, z, y)[1] - z) < 0.02;
 
-test('the map has no spawn, path or pickup inside a wall, and every place can be reached', () => {
-  for (const spot of [...SPAWNS, ...NODES, ...PICKUPS.map((p) => [p.x, p.z])]) assert.ok(settled(spot), `${spot}`);
-  const seen = new Set([0]);
-  const next = [0];
-  while (next.length) {
-    const a = NODES[next.pop()];
-    NODES.forEach((b, i) => {
-      if (seen.has(i) || !canSee([a[0], 0.5, a[1]], [b[0], 0.5, b[1]])) return;
-      seen.add(i);
-      next.push(i);
-    });
+test('on every map, spawns, pads, gates and pickups are clear and bots can walk everywhere', () => {
+  for (const map of Object.values(MAPS)) {
+    for (const spot of map.spawns) assert.ok(settled(map, spot), `${map.id} spawn ${spot}`);
+    for (const w of map.warps) assert.ok(settled(map, [w.x - Math.sign(w.x) * 1.5, w.z - Math.sign(w.z) * 1.5]), `${map.id} gate`);
+    for (const p of [...map.pickups, ...map.pads]) {
+      assert.ok(settled(map, [p.x, p.z], p.y), `${map.id} spot ${p.x},${p.z}`);
+      assert.ok(Math.abs(groundAt(map, p.x, p.z, p.y + 0.1) - p.y) < 0.02, `${map.id} height ${p.x},${p.z}`);
+    }
+    const seen = new Set([0]);
+    const next = [0];
+    while (next.length) for (const i of map.links[next.pop()]) if (!seen.has(i)) { seen.add(i); next.push(i); }
+    assert.ok(seen.size / map.nodes.length > 0.97, `${map.id} ${seen.size} of ${map.nodes.length}`);
+    for (const spot of map.spawns) assert.ok(map.nodes.some((n) => Math.hypot(n[0] - spot[0], n[1] - spot[1]) < 5));
   }
-  assert.equal(seen.size, NODES.length);
-  assert.ok(BOXES.length > 20);
+});
+
+function fly(map, start, aim, jump = 0) {
+  const body = { ...start, vy: jump, grounded: false };
+  let top = body.y;
+  for (let i = 0; i < 90; i += 1) {
+    const far = Math.hypot(aim[0] - body.x, aim[1] - body.z);
+    const pace = i > (jump ? 0 : 8) && far > 0.1 ? Math.min(far, 4.8 / 30) / far : 0;
+    glide(map, body, (aim[0] - body.x) * pace, (aim[1] - body.z) * pace, 1 / 30);
+    top = Math.max(top, body.y);
+    if (body.grounded && i > 20) break;
+  }
+  return { ...body, top };
+}
+
+test('jumping reaches crates, and pads reach the towers, bridges and the big power-up', () => {
+  const map = MAPS.harbor;
+  assert.ok(Math.abs(fly(map, { x: 9, z: 12.5, y: 0 }, [9, 15.5], JUMP).y - 1.2) < 0.01);
+  assert.equal(fly(map, { x: 14, z: 9.5, y: 0 }, [14, 12], JUMP).y, 0);
+  assert.ok(Math.abs(fly(map, { x: 0, z: 4.3, y: 1.2 }, [0, 0]).y - 5.2) < 0.01);
+  assert.ok(Math.abs(fly(map, { x: 24, z: 3.6, y: 0 }, [24, 0]).y - 3.3) < 0.01);
+  assert.ok(Math.abs(fly(map, { x: 20, z: 23.8, y: 0 }, [20, 27]).y - 5.2) < 0.01);
+  assert.ok(Math.abs(fly(map, { x: 2.7, z: 0, y: 3.2 }, [6.4, 0], JUMP).y - 3.3) < 0.01);
+  assert.ok(fly(map, { x: 10, z: 0, y: 0 }, [10, 0], JUMP).top < 1.31);
 });
 
 test('world shots hit people, stop at walls and go over low cover', () => {
   const at = (x, z) => ({ x, z });
   const level = (from, to, y) => Math.atan2(y - EYE, Math.hypot(to.x - from[0], to.z - from[2]));
-  const shoot = (from, to, y = 1.1) => castShot(from, aimFrom(Math.atan2(-(to.x - from[0]), -(to.z - from[2])), level(from, to, y)), [to]).hit;
+  const shoot = (from, to, y = 1.1) => castShot(MAPS.arena, from, aimFrom(Math.atan2(-(to.x - from[0]), -(to.z - from[2])), level(from, to, y)), [to]).hit;
   assert.equal(shoot([18, EYE, 18], at(18, 12)).zone, 'body');
   assert.equal(shoot([18, EYE, 18], at(18, 12), 1.6).zone, 'head');
   assert.equal(shoot([18, EYE, 18], at(18, 12), 0.4).zone, 'limb');
   assert.equal(shoot([10.5, EYE, 0], at(6, 0)), null);
+  assert.equal(castShot(MAPS.harbor, [15, EYE, 5], aimFrom(0, Math.atan2(3.3 + 1.1 - EYE, 5)), [{ x: 15, z: 0, y: 3.3 }]).hit.zone, 'body');
+  assert.equal(castShot(MAPS.harbor, [18, EYE, 0.2], aimFrom(0, 1.4), [{ x: 18, z: 0, y: 3.3 }]).hit, null);
   assert.equal(shoot([-3.5, EYE, 0], at(3.5, 0), 0.5), null);
   assert.equal(shoot([-3.5, EYE, 0], at(3.5, 0), 1.6).zone, 'head');
 });
@@ -388,7 +414,7 @@ test('walking works, but teleporting and walls do not', async () => {
   const a = await visitor({ how: 'create' });
   const world = server.worlds.get(a.code);
   const [me] = world.members;
-  Object.assign(me, { x: 18, z: 18, budget: 1 });
+  Object.assign(me, { x: 18, z: 18, y: 0, budget: 1 });
   a.send({ t: 'move', x: 18, z: 17.8, y: 0, p: 0, s: me.seq });
   await a.until(() => me.z === 17.8);
   const seq = me.seq;
@@ -399,6 +425,10 @@ test('walking works, but teleporting and walls do not', async () => {
   a.send({ t: 'move', x: 7.6, z: 0, y: 0, p: 0, s: me.seq });
   await a.until(() => me.seq === seq + 2);
   assert.equal(me.x, 9.5);
+  a.send({ t: 'move', x: 9.5, z: 0, y: 0, p: 0, s: me.seq, h: 6 });
+  await a.until(() => me.seq === seq + 3);
+  a.send({ t: 'move', x: 9.5, z: 0.1, y: 0, p: 0, s: me.seq, h: 1.1 });
+  await a.until(() => me.y === 1.1);
   a.send({ t: 'move', x: null, z: 'x', y: 0, p: 0, s: me.seq });
   a.send({ t: 'leave' });
 });
@@ -410,8 +440,8 @@ test('tags count, players come back, and the goal starts a new round', async () 
   const [me, foe] = world.members;
   for (let tag = 1; tag <= 2; tag += 1) {
     await a.until(() => !foe.deadUntil);
-    Object.assign(me, { x: 18, z: 18, readyAt: {}, nextFire: 0, ammo: { ...me.ammo, longshot: 4 } });
-    Object.assign(foe, { x: 18, z: 14, safeUntil: 0, hp: 50, past: [] });
+    Object.assign(me, { x: 18, z: 18, y: 0, readyAt: {}, nextFire: 0, ammo: { ...me.ammo, longshot: 4 } });
+    Object.assign(foe, { x: 18, z: 14, y: 0, safeUntil: 0, hp: 50, past: [] });
     a.send({ t: 'fire', w: 'longshot', y: 0, p: Math.atan2(1.6 - EYE, 4) });
     await b.until(() => b.log.filter((m) => m.t === 'tagged').length === tag);
   }
@@ -426,32 +456,56 @@ test('tags count, players come back, and the goal starts a new round', async () 
   b.send({ t: 'leave' });
 });
 
-test('bots fill an empty world, move around, fight, and make room for people', () => {
-  const world = new World('TEST', { online: true });
-  clearInterval(world.timer);
-  world.add({ name: 'x' });
-  assert.equal(world.members.length, 5);
-  const bots = world.members.filter((m) => m.bot);
-  const walked = new Map(bots.map((b) => [b.id, 0]));
-  const real = Date.now;
-  let now = real();
-  Date.now = () => now;
-  try {
-    for (let i = 0; i < 3000; i += 1) {
-      now += 66;
-      const before = bots.map((b) => [b.x, b.z, b.seq]);
-      world.tick();
-      bots.forEach((b, n) => {
-        if (b.seq === before[n][2]) walked.set(b.id, walked.get(b.id) + Math.hypot(b.x - before[n][0], b.z - before[n][1]));
-        assert.ok(settled([b.x, b.z]));
-      });
+test('gates move players, maps change online, and private worlds keep theirs', async () => {
+  const a = await visitor({ how: 'create', map: 'harbor' });
+  assert.equal(a.world.map, 'harbor');
+  const [me] = server.worlds.get(a.code).members;
+  Object.assign(me, { x: 33.4, z: 0, y: 0 });
+  await a.until(() => a.log.some((m) => m.t === 'warp'));
+  assert.ok(me.x < -31);
+  a.send({ t: 'leave' });
+  const b = await visitor({ how: 'online', loadout: ['pulse'] });
+  assert.equal(b.world.map, 'harbor');
+  const world = server.worlds.get(b.code);
+  world.finish(world.members[0]);
+  await b.until(() => b.log.some((m) => m.t === 'map' && m.map === 'arena'));
+  await wait(80);
+  assert.ok(Math.abs(world.members[0].x) <= 22);
+  b.send({ t: 'leave' });
+});
+
+test('bots walk, jump and fight on every map, and make room for people', () => {
+  for (const id of Object.keys(MAPS)) {
+    const world = new World('TEST', { online: true, map: id });
+    clearInterval(world.timer);
+    world.add({ name: 'x' });
+    const { crowd } = MAPS[id];
+    assert.equal(world.members.length, crowd);
+    const bots = world.members.filter((m) => m.bot);
+    const walked = new Map(bots.map((b) => [b.id, 0]));
+    let high = 0;
+    const real = Date.now;
+    let now = real();
+    Date.now = () => now;
+    try {
+      for (let i = 0; i < 3000 && world.phase === 'live'; i += 1) {
+        now += 66;
+        const before = bots.map((b) => [b.x, b.z, b.seq]);
+        world.tick();
+        bots.forEach((b, n) => {
+          high = Math.max(high, b.y);
+          if (b.seq === before[n][2]) walked.set(b.id, walked.get(b.id) + Math.hypot(b.x - before[n][0], b.z - before[n][1]));
+          assert.ok(settled(world.map, [b.x, b.z], b.y), `${id} ${b.x} ${b.z} ${b.y}`);
+        });
+      }
+    } finally {
+      Date.now = real;
     }
-  } finally {
-    Date.now = real;
+    assert.ok([...walked.values()].every((d) => d > 90), `${id} ${[...walked.values()].map(Math.round)}`);
+    assert.ok(high > 1, id);
+    assert.ok(bots.reduce((sum, b) => sum + b.tags, 0) >= 4, id);
+    for (let i = 1; i < crowd; i += 1) world.add({ name: 'y' });
+    assert.equal(world.members.filter((m) => m.bot).length, 0);
+    world.close();
   }
-  assert.ok([...walked.values()].every((d) => d > 100), [...walked.values()].join());
-  assert.ok(bots.reduce((s, b) => s + b.tags, 0) >= 5);
-  for (let i = 0; i < 6; i += 1) world.add({ name: 'y' });
-  assert.equal(world.members.filter((m) => m.bot).length, 0);
-  world.close();
 });

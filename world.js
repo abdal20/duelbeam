@@ -3,7 +3,7 @@ import {
   WEAPONS, FINISHES, MAX_HP, SHIELD_HP, OVER_MS, CHILL_MS, CHILL_SLOW, damageFor, fullAmmo, cleanLoadout, cleanFinish,
 } from './public/js/rules.js';
 import {
-  HALF, EYE, SPEED, SPAWNS, PICKUPS, NODES, WORLD_GOAL, WORLD_SIZE, settle, castShot, canSee, aimFrom,
+  MAPS, EYE, SPEED, LANE_BOOST, JUMP, WORLD_GOAL, WORLD_SIZE, cleanMap, settle, glide, groundAt, padAt, laneAt, castShot, canSee, aimFrom, openPath,
 } from './public/js/world-map.js';
 
 const TICK_MS = 66;
@@ -18,14 +18,19 @@ const round = (v, n = 100) => Math.round(v * n) / n;
 const turn = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
 
 export class World {
-  constructor(code, { online = false, bots = true, respawnMs = 3000, restMs = 9000, goal = WORLD_GOAL, onEmpty = () => {} } = {}) {
+  constructor(code, { online = false, bots = true, map = 'arena', respawnMs = 3000, restMs = 9000, goal = WORLD_GOAL, onEmpty = () => {} } = {}) {
     Object.assign(this, { code, online, bots, respawnMs, restMs, goal, onEmpty });
     this.members = [];
     this.nextId = 1;
     this.phase = 'live';
-    this.pickups = PICKUPS.map((p, id) => ({ ...p, id, backAt: 0 }));
+    this.setMap(cleanMap(map));
     this.last = Date.now();
     this.timer = setInterval(() => this.tick(), TICK_MS);
+  }
+
+  setMap(id) {
+    this.map = MAPS[id];
+    this.pickups = this.map.pickups.map((p, n) => ({ ...p, id: n, backAt: 0 }));
   }
 
   get people() {
@@ -48,7 +53,7 @@ export class World {
     const member = {
       id: this.nextId, ws, bot, token: bot ? null : randomBytes(16).toString('hex'), name: this.online || bot ? this.callsign() : name,
       loadout: bot ? [pick(BOT_GUNS)] : cleanLoadout(loadout), finish: bot ? pick(Object.keys(FINISHES)) : cleanFinish(finish),
-      tags: 0, charge: 0, seq: 0, x: 0, z: 0, yaw: 0, pitch: 0, past: [],
+      tags: 0, charge: 0, seq: 0, x: 0, z: 0, y: 0, vy: 0, yaw: 0, pitch: 0, past: [],
     };
     this.nextId += 1;
     this.members.push(member);
@@ -61,8 +66,8 @@ export class World {
 
   greet(member) {
     this.send(member, { t: 'joined', kind: 'world', code: this.code, token: member.token });
-    this.send(member, { t: 'world', you: member.id, code: this.code, online: this.online, goal: this.goal, phase: this.phase, now: Date.now() });
-    this.send(member, { t: 'place', x: member.x, z: member.z, yaw: member.yaw, seq: member.seq });
+    this.send(member, { t: 'world', you: member.id, code: this.code, online: this.online, goal: this.goal, phase: this.phase, map: this.map.id, now: Date.now() });
+    this.send(member, { t: 'place', x: member.x, z: member.z, h: member.y, yaw: member.yaw, seq: member.seq });
     this.send(member, { t: 'pickups', off: this.pickups.filter((p) => p.backAt).map((p) => p.id) });
   }
 
@@ -101,7 +106,7 @@ export class World {
   balance() {
     if (!this.bots) return;
     const people = this.people.length;
-    const wanted = this.online ? Math.max(0, 5 - people) : people < 2 ? 3 : 0;
+    const wanted = this.online ? Math.max(0, this.map.crowd - people) : people < 2 ? this.map.crowd - 2 : 0;
     const bots = this.members.filter((m) => m.bot);
     for (let i = bots.length; i < wanted; i += 1) this.add({ bot: true });
     bots.slice(wanted).forEach((b) => { this.members = this.members.filter((m) => m !== b); });
@@ -122,13 +127,13 @@ export class World {
 
   spawn(member) {
     const foes = this.members.filter((m) => m !== member && !m.deadUntil);
-    const room = ([x, z]) => Math.min(30, ...foes.map((f) => Math.hypot(f.x - x, f.z - z)));
-    const [x, z] = SPAWNS.map((s) => ({ s, value: room(s) + Math.random() * 6 })).sort((a, b) => b.value - a.value)[0].s;
+    const room = ([x, z]) => Math.min(45, ...foes.map((f) => Math.hypot(f.x - x, f.z - z)));
+    const [x, z] = this.map.spawns.map((s) => ({ s, value: room(s) + Math.random() * 6 })).sort((a, b) => b.value - a.value)[0].s;
     Object.assign(member, {
-      x, z, yaw: Math.atan2(x, z), pitch: 0, hp: MAX_HP, shield: 0, shieldUsed: false, ammo: fullAmmo(), readyAt: {}, nextFire: 0, chillUntil: 0, overUntil: 0,
+      x, z, y: 0, vy: 0, base: 0, airAt: Date.now(), padUntil: 0, fastUntil: 0, warpAt: 0, yaw: Math.atan2(x, z), pitch: 0, hp: MAX_HP, shield: 0, shieldUsed: false, ammo: fullAmmo(), readyAt: {}, nextFire: 0, chillUntil: 0, overUntil: 0,
       deadUntil: 0, safeUntil: Date.now() + 2000, movedAt: Date.now(), budget: 1, past: [], gun: member.loadout[0], seq: member.seq + 1, goalNode: null, target: null,
     });
-    this.send(member, { t: 'place', x, z, yaw: member.yaw, seq: member.seq, fresh: true });
+    this.send(member, { t: 'place', x, z, h: 0, yaw: member.yaw, seq: member.seq, fresh: true });
   }
 
   handle(member, msg) {
@@ -149,26 +154,47 @@ export class World {
     return undefined;
   }
 
-  move(member, { x, z, y, p, s }) {
-    if (![x, z, y, p].every(Number.isFinite)) return;
+  move(member, { x, z, y, p, s, h = 0 }) {
+    if (![x, z, y, p, h].every(Number.isFinite)) return;
     member.yaw = turn(0, y);
     member.pitch = Math.max(-1.4, Math.min(1.4, p));
     if (member.deadUntil || s !== member.seq) return;
+    const { map } = this;
     const now = Date.now();
-    member.budget = Math.min(2.2, member.budget + ((now - member.movedAt) / 1000) * SPEED * 1.15);
+    if (laneAt(map, x, z, h) || laneAt(map, member.x, member.z, member.y)) member.fastUntil = now + 900;
+    const rate = SPEED * 1.15 * (now < member.fastUntil ? LANE_BOOST : 1);
+    member.budget = Math.min(3, member.budget + ((now - member.movedAt) / 1000) * rate);
     member.movedAt = now;
     const step = Math.hypot(x - member.x, z - member.z);
-    const [sx, sz] = settle(x, z);
-    const low = 0.5;
-    const blocked = step > 0.3 && !canSee([member.x, low, member.z], [sx, low, sz]);
-    if (step > member.budget || Math.hypot(sx - x, sz - z) > 0.15 || blocked) {
+    const [sx, sz] = settle(map, x, z, h);
+    const grounded = h - groundAt(map, sx, sz, h) < 0.25;
+    const pad = map.pads.some((q) => Math.hypot(q.x - x, q.z - z) < 1.9 && h - q.y < 2.2 && h > q.y - 0.4);
+    if (pad) member.padUntil = now + 2800;
+    const climb = h - member.base;
+    const flying = climb > (now < member.padUntil ? 6.2 : 1.75) || h < -0.1 || (!grounded && now - member.airAt > 3500);
+    const blocked = step > 0.3 && !canSee(map, [member.x, member.y + 0.6, member.z], [sx, h + 0.6, sz]);
+    if (step > member.budget || Math.hypot(sx - x, sz - z) > 0.15 || blocked || flying) {
       member.seq += 1;
-      this.send(member, { t: 'place', x: member.x, z: member.z, seq: member.seq });
+      this.send(member, { t: 'place', x: member.x, z: member.z, h: member.y, seq: member.seq });
       return;
     }
+    if (grounded) Object.assign(member, { airAt: now, base: h });
     member.budget -= step;
-    member.x = sx;
-    member.z = sz;
+    Object.assign(member, { x: sx, z: sz, y: h });
+  }
+
+  warp(member, now) {
+    const gate = this.map.warps.find((w) => member.y < 0.5 && Math.hypot(w.x - member.x, w.z - member.z) < 0.95);
+    if (!gate || now < member.warpAt) return;
+    const out = this.map.warps[gate.to];
+    const far = Math.hypot(out.x, out.z);
+    const from = [member.x, member.z];
+    member.seq += 1;
+    Object.assign(member, {
+      x: out.x - (out.x / far) * 1.5, z: out.z - (out.z / far) * 1.5, y: 0, vy: 0, base: 0, airAt: now, past: [], warpAt: now + 1200, goalNode: null, yaw: Math.atan2(out.x, out.z), budget: 1,
+    });
+    this.send(member, { t: 'place', x: member.x, z: member.z, h: 0, yaw: member.yaw, seq: member.seq });
+    this.tell({ t: 'warp', id: member.id, from: from.map((v) => round(v)), to: [round(member.x), round(member.z)] });
   }
 
   spotOf(member, at) {
@@ -177,10 +203,10 @@ export class World {
       const [a, b] = [past[i - 1], past[i]];
       if (a.t <= at && at <= b.t) {
         const part = (at - a.t) / Math.max(1, b.t - a.t);
-        return { x: a.x + (b.x - a.x) * part, z: a.z + (b.z - a.z) * part, member };
+        return { x: a.x + (b.x - a.x) * part, z: a.z + (b.z - a.z) * part, y: a.y + (b.y - a.y) * part, member };
       }
     }
-    return { x: member.x, z: member.z, member };
+    return { x: member.x, z: member.z, y: member.y, member };
   }
 
   fire(shooter, msg) {
@@ -193,11 +219,11 @@ export class World {
     shooter.ammo[id] -= 1;
     shooter.safeUntil = 0;
     shooter.gun = id;
-    const from = [shooter.x, EYE, shooter.z];
+    const from = [shooter.x, shooter.y + EYE, shooter.z];
     const dir = aimFrom(msg.y, Math.max(-1.5, Math.min(1.5, msg.p)));
     const at = Math.max(now - REWIND_MS, Math.min(now, Number(msg.at) || now));
     const targets = this.members.filter((m) => m !== shooter && !m.deadUntil && now >= m.safeUntil).map((m) => this.spotOf(m, at));
-    const { hit, reach } = castShot(from, dir, targets, weapon.assist);
+    const { hit, reach } = castShot(this.map, from, dir, targets, weapon.assist);
     this.tell({ t: 'shot', by: shooter.id, w: id, to: from.map((v, i) => round(v + dir[i] * reach)), hit: !!hit });
     if (hit) this.damage(shooter, hit.target.member, id, hit.zone, hit.near);
   }
@@ -231,6 +257,12 @@ export class World {
     this.restTimer = setTimeout(() => {
       this.phase = 'live';
       this.members.forEach((m) => { m.tags = 0; m.charge = 0; });
+      if (this.online) {
+        const ids = Object.keys(MAPS);
+        this.setMap(ids[(ids.indexOf(this.map.id) + 1) % ids.length]);
+        this.balance();
+      }
+      this.tell({ t: 'map', map: this.map.id });
       this.members.forEach((m) => this.spawn(m));
       this.tell({ t: 'again' });
       this.roster();
@@ -238,8 +270,9 @@ export class World {
   }
 
   think(bot, dt, now) {
-    const eye = [bot.x, EYE, bot.z];
-    const sees = (m) => m !== bot && !m.deadUntil && now >= m.safeUntil && Math.hypot(m.x - bot.x, m.z - bot.z) < 20 && canSee(eye, [m.x, 1.2, m.z]);
+    const { map } = this;
+    const eye = [bot.x, bot.y + EYE, bot.z];
+    const sees = (m) => m !== bot && !m.deadUntil && now >= m.safeUntil && Math.hypot(m.x - bot.x, m.z - bot.z) < 22 && canSee(map, eye, [m.x, m.y + 1.2, m.z]);
     if (now > (bot.lookAt ?? 0)) {
       bot.lookAt = now + 350 + Math.random() * 300;
       const seen = this.members.filter(sees).sort((a, b) => Math.hypot(a.x - bot.x, a.z - bot.z) - Math.hypot(b.x - bot.x, b.z - bot.z));
@@ -247,19 +280,22 @@ export class World {
       if (next?.id !== bot.target) bot.shootAt = now + 500 + Math.random() * 500;
       bot.target = next?.id ?? null;
     }
-    if (!bot.goalNode || Math.hypot(bot.goalNode[0] - bot.x, bot.goalNode[1] - bot.z) < 0.6 || now > bot.giveUp) {
-      const open = NODES.filter((n) => {
-        const far = Math.hypot(n[0] - bot.x, n[1] - bot.z);
-        return far > 1.5 && far < 16 && [-0.45, 0.45].every((o) => canSee([bot.x, 0.5, bot.z], [n[0] + o * (n[1] - bot.z) / far, 0.5, n[1] - o * (n[0] - bot.x) / far]));
-      });
-      bot.goalNode = open.length ? pick(open) : pick(NODES);
-      bot.giveUp = now + 6000;
+    const reached = bot.goalNode && Math.hypot(bot.goalNode[0] - bot.x, bot.goalNode[1] - bot.z) < 0.7;
+    if (!bot.goalNode || reached || now > bot.giveUp) {
+      const from = reached ? map.nodes.indexOf(bot.goalNode) : -1;
+      const open = from >= 0 ? map.links[from] : map.nodes.map((_, i) => i).filter((i) => Math.hypot(map.nodes[i][0] - bot.x, map.nodes[i][1] - bot.z) < 13 && openPath(map, [bot.x, bot.z], map.nodes[i]));
+      const fresh = open.filter((i) => !bot.trail?.includes(i));
+      const next = pick(fresh.length ? fresh : open.length ? open : map.nodes.map((_, i) => i));
+      bot.goalNode = map.nodes[next];
+      bot.trail = [...(bot.trail ?? []), next].slice(-6);
+      bot.giveUp = now + 5000;
     }
     const foe = this.members.find((m) => m.id === bot.target && sees(m));
     const [gx, gz] = [bot.goalNode[0] - bot.x, bot.goalNode[1] - bot.z];
     const far = Math.hypot(gx, gz) || 1;
     const pace = (foe ? 1.7 : 2.9) * dt;
-    [bot.x, bot.z] = settle(bot.x + (gx / far) * pace, bot.z + (gz / far) * pace);
+    glide(map, bot, (gx / far) * pace, (gz / far) * pace, dt);
+    if (bot.grounded && Math.random() < (foe ? 0.03 : 0.004)) bot.vy = JUMP;
     const wanted = foe ? Math.atan2(-(foe.x - bot.x), -(foe.z - bot.z)) : Math.atan2(-gx, -gz);
     const off = turn(bot.yaw, wanted);
     bot.yaw = turn(0, bot.yaw + Math.sign(off) * Math.min(Math.abs(off), dt * 4.5));
@@ -274,7 +310,7 @@ export class World {
     bot.shootAt = now + weapon.interval * (weapon.burst ?? 1.6) + 120 + Math.random() * 480;
     const distance = Math.hypot(foe.x - bot.x, foe.z - bot.z);
     const wobble = () => (Math.random() + Math.random() - 1) * 0.11;
-    this.fire(bot, { w: gun, y: wanted + wobble(), p: Math.atan2(1.05 - EYE, distance) + wobble() * 0.7 });
+    this.fire(bot, { w: gun, y: wanted + wobble(), p: Math.atan2(foe.y + 1.05 - bot.y - EYE, distance) + wobble() * 0.7 });
   }
 
   tick() {
@@ -284,7 +320,8 @@ export class World {
     for (const m of [...this.members]) {
       if (m.deadUntil && now >= m.deadUntil && this.phase === 'live') this.spawn(m);
       if (m.bot && !m.deadUntil && this.phase === 'live') this.think(m, dt, now);
-      m.past.push({ t: now, x: m.x, z: m.z });
+      if (!m.deadUntil && this.phase === 'live') this.warp(m, now);
+      m.past.push({ t: now, x: m.x, z: m.z, y: m.y });
       if (m.past.length > 12) m.past.shift();
     }
     for (const p of this.pickups) {
@@ -293,16 +330,17 @@ export class World {
         p.backAt = 0;
         this.tell({ t: 'pickup', id: p.id, on: true });
       }
-      const taker = this.members.find((m) => !m.deadUntil && Math.hypot(m.x - p.x, m.z - p.z) < 0.95 && (p.kind === 'heal' ? m.hp < MAX_HP : m.charge < 100));
+      const taker = this.members.find((m) => !m.deadUntil && Math.hypot(m.x - p.x, m.z - p.z) < 0.95 && Math.abs(m.y - p.y) < 1.2 && (p.kind === 'mega' || (p.kind === 'heal' ? m.hp < MAX_HP : m.charge < 100)));
       if (!taker) continue;
       if (p.kind === 'heal') taker.hp = Math.min(MAX_HP, taker.hp + 40);
-      else taker.charge = Math.min(100, taker.charge + 50);
-      p.backAt = now + 15000;
+      else if (p.kind === 'charge') taker.charge = Math.min(100, taker.charge + 50);
+      else Object.assign(taker, { hp: MAX_HP, shield: SHIELD_HP, charge: 100 });
+      p.backAt = now + (p.kind === 'mega' ? 40000 : 15000);
       this.tell({ t: 'pickup', id: p.id, on: false, by: taker.id });
     }
     const list = this.members.map((m) => [
       m.id, round(m.x), round(m.z), round(m.yaw), round(m.pitch), Math.ceil(m.hp),
-      (m.shield > 0 ? 1 : 0) | (now < m.overUntil ? 2 : 0) | (m.deadUntil ? 4 : 0) | (now < m.safeUntil ? 8 : 0), m.gun,
+      (m.shield > 0 ? 1 : 0) | (now < m.overUntil ? 2 : 0) | (m.deadUntil ? 4 : 0) | (now < m.safeUntil ? 8 : 0), m.gun, round(m.y),
     ]);
     const text = JSON.stringify(list);
     for (const m of this.members) {
@@ -310,5 +348,3 @@ export class World {
     }
   }
 }
-
-export const inWorld = (x, z) => Math.abs(x) <= HALF && Math.abs(z) <= HALF;

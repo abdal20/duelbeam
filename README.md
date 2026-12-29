@@ -1,6 +1,6 @@
 # Beam Duel
 
-Phone laser tag for two players, a shared 3D world for up to eight, and a solo mode against drones. It runs in the browser and as an iPhone app.
+Phone laser tag for two players, a shared 3D world for up to twelve, and a solo mode against drones. It runs in the browser and as an iPhone app.
 
 ## Play
 
@@ -45,7 +45,7 @@ Run it again after every change. `render.yaml` lets you host the server on Rende
 - `public/js/solo.js`: drone waves and bosses
 - `public/js/main.js`: screens, controls and HUD
 - `world.js`: the online world on the server, with movement checks, hits, rounds and bots
-- `public/js/world-map.js`: the arena, used by the server and the game
+- `public/js/world-map.js`: the maps, jumping, jump pads and hits, used by the server and the game
 - `public/js/world.js`: draws the arena and the fighters
 - `play.js`: starts the game and the phone link
 - `server.js`: rooms, rounds, health and score

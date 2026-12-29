@@ -46,6 +46,7 @@ let solo = null;
 let world = null;
 let moving = null;
 let looking = null;
+let mapPick = store.get('map') === 'arena' ? 'arena' : 'harbor';
 let wakeLock = null;
 let bannerTimer;
 let hitFx = null;
@@ -246,7 +247,8 @@ function openArena() {
       setWeapon(loadout[0]);
       $('myName').textContent = w.name(w.you);
       show('play');
-      feed(w.online ? 'Welcome to the online world' : 'Share the code to invite friends');
+      feed(w.online ? 'The map changes after every round' : 'Share the code to invite friends');
+      banner(w.map.name, 'Jump pads, crates and power-ups. Explore!', 2200);
     },
     board: (w) => {
       $('myName').textContent = w.name(w.you);
@@ -270,8 +272,20 @@ function openArena() {
     },
     self: (state) => Object.assign(me, state),
     picked: (kind) => {
-      play('pickup');
-      showHit(kind === 'heal' ? '+40 health' : '+50 boost');
+      play(kind === 'mega' ? 'mega' : 'pickup');
+      if (kind === 'mega') banner('Mega power', 'Full health, shield and boost', 1500);
+      else showHit(kind === 'heal' ? '+40 health' : '+50 boost');
+    },
+    jumped: () => play('jump'),
+    landed: () => play('land', 0.7),
+    launched: () => {
+      play('launch');
+      buzz(30);
+    },
+    warped: () => {
+      play('warp');
+      buzz(50);
+      fade('blind', 0.35, 350);
     },
     hurt: (msg) => {
       hurt(msg.absorbed === msg.damage);
@@ -307,7 +321,7 @@ function openArena() {
       banner(mine ? 'You win' : 'Round over', `${mine ? 'First' : `${w.name(by)} was first`} to ${w.goal} tags. Next round in ${Math.round(next / 1000)} seconds.`);
       play(mine ? 'win' : 'lose');
     },
-    again: () => { banner('Go', '', 900); play('go'); },
+    again: () => { banner('Go', world.map.name, 1500); play('go'); },
   });
   world.motion = store.get('motion') !== 'off';
   $('motion').classList.toggle('active', world.motion);
@@ -982,7 +996,18 @@ $('solo').onclick = () => afterRules(startSolo);
 $('worldOpen').onclick = () => show('worlds');
 $('worldBack').onclick = () => show('home');
 $('worldOnline').onclick = () => afterRules(() => enterWorld({ how: 'online' }));
-$('worldPrivate').onclick = () => afterRules(() => enterWorld({ how: 'create' }));
+$('worldPrivate').onclick = () => afterRules(() => enterWorld({ how: 'create', map: mapPick }));
+const showMaps = () => {
+  for (const button of $('maps').children) button.setAttribute('aria-pressed', button.dataset.map === mapPick);
+};
+for (const button of $('maps').children) {
+  button.onclick = () => {
+    mapPick = button.dataset.map;
+    store.set('map', mapPick);
+    showMaps();
+  };
+}
+showMaps();
 $('rulesBack').onclick = () => { $('rules').hidden = true; };
 $('rulesOpen').onclick = () => {
   $('rules').hidden = false;
@@ -1051,6 +1076,7 @@ press('clock', () => {
   $('debug').hidden = !debug;
 });
 press('zoom', () => setZoom(vision.zoom === 1 ? 2 : 1));
+press('jump', () => world?.jump());
 press('motion', () => {
   if (!world) return;
   world.motion = !world.motion;
@@ -1102,6 +1128,9 @@ window.addEventListener('keydown', (event) => {
   if (event.repeat) return;
   if (event.code === 'Space') {
     event.preventDefault();
+    world.jump();
+  }
+  if (event.code === 'KeyF') {
     me.held = true;
     fire();
   }
@@ -1109,7 +1138,7 @@ window.addEventListener('keydown', (event) => {
 });
 window.addEventListener('keyup', (event) => {
   world?.keys.delete(event.code);
-  if (event.code === 'Space') release();
+  if (event.code === 'KeyF') release();
 });
 window.addEventListener('blur', () => world?.keys.clear());
 

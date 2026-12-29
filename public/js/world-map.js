@@ -1,44 +1,80 @@
-export const HALF = 22;
 export const EYE = 1.55;
 export const RADIUS = 0.4;
-export const SPEED = 4.6;
+export const TALL = 1.7;
+export const STEP = 0.35;
+export const SPEED = 4.8;
+export const LANE_BOOST = 1.75;
+export const GRAVITY = 18;
+export const JUMP = 6.8;
 export const WORLD_GOAL = 15;
-export const WORLD_SIZE = 8;
+export const WORLD_SIZE = 12;
 
-const box = (x, z, w, d, h, kind) => ({ x, z, w, d, h, kind });
-const mirrored = (...list) => list.flatMap((b) => [b, box(-b.x, -b.z, b.w, b.d, b.h, b.kind)]);
+const box = (x, z, w, d, h, kind, y = 0) => ({ x, z, w, d, h, y, kind });
+const mirrored = (...list) => list.flatMap((b) => [b, { ...b, x: -b.x, z: -b.z }]);
+const spin = (list) => list.flatMap((s) => [s, { ...s, x: -s.x, z: -s.z }]);
 
-export const BOXES = [
-  box(0, 0, 5, 5, 1.1, 'core'),
-  ...mirrored(
-    box(8.5, 0, 1, 7, 3, 'wall'), box(0, 9, 7, 1, 3, 'wall'),
-    box(14, 9, 6, 1, 3, 'wall'), box(16.5, 6.5, 1, 6, 3, 'wall'),
-    box(-13, 9.5, 1, 6, 3, 'wall'), box(-15.5, 12, 6, 1, 3, 'wall'),
-    box(5, 14.5, 2.2, 2.2, 1.2, 'crate'), box(7.2, 15.4, 1.6, 1.6, 2, 'crate'), box(-5.5, 15, 3, 1.4, 1.2, 'crate'),
-    box(13, 2.5, 2, 2, 1.2, 'crate'), box(19, 0, 1.6, 3.2, 1.2, 'crate'), box(-9, 5, 2, 2, 1.2, 'crate'),
-    box(4.8, 4.8, 1.2, 1.2, 2.6, 'pillar'), box(-4.8, 4.8, 1.2, 1.2, 2.6, 'pillar'), box(12, 17, 1.2, 1.2, 2.6, 'pillar'),
-  ),
-];
+const ARENA = {
+  id: 'arena',
+  name: 'Sunset Arena',
+  half: 22,
+  crowd: 5,
+  boxes: [
+    box(0, 0, 5, 5, 1.1, 'core'),
+    ...mirrored(
+      box(8.5, 0, 1, 7, 3, 'wall'), box(0, 9, 7, 1, 3, 'wall'),
+      box(14, 9, 6, 1, 3, 'wall'), box(16.5, 6.5, 1, 6, 3, 'wall'),
+      box(-13, 9.5, 1, 6, 3, 'wall'), box(-15.5, 12, 6, 1, 3, 'wall'),
+      box(5, 14.5, 2.2, 2.2, 1.2, 'crate'), box(7.2, 15.4, 1.6, 1.6, 2, 'crate'), box(-5.5, 15, 3, 1.4, 1.2, 'crate'),
+      box(13, 2.5, 2, 2, 1.2, 'crate'), box(19, 0, 1.6, 3.2, 1.2, 'crate'), box(-9, 5, 2, 2, 1.2, 'crate'),
+      box(4.8, 4.8, 1.2, 1.2, 2.6, 'pillar'), box(-4.8, 4.8, 1.2, 1.2, 2.6, 'pillar'), box(12, 17, 1.2, 1.2, 2.6, 'pillar'),
+    ),
+  ],
+  spawns: [[19.5, 19.5], [-19.5, -19.5], [19.5, -19.5], [-19.5, 19.5], [0, 19.5], [0, -19.5], [20.5, 4], [-20.5, -4], [11, 12], [-11, -12]],
+  pickups: spin([{ x: 0, z: 6, y: 0, kind: 'heal' }, { x: 18.8, z: 7, y: 0, kind: 'charge' }]),
+  pads: spin([{ x: 0, z: 12, y: 0, v: 11.6 }, { x: 11, z: -2, y: 0, v: 11.6 }]),
+  warps: [],
+  lanes: [],
+};
 
-export const SPAWNS = [
-  [19.5, 19.5], [-19.5, -19.5], [19.5, -19.5], [-19.5, 19.5], [0, 19.5], [0, -19.5], [20.5, 4], [-20.5, -4], [11, 12], [-11, -12],
-];
+const HARBOR = {
+  id: 'harbor',
+  name: 'Neon Harbor',
+  half: 36,
+  crowd: 8,
+  boxes: [
+    box(0, 0, 11, 11, 1.2, 'core'), box(0, 0, 6, 6, 3.2, 'core'), box(0, 0, 2.6, 2.6, 5.2, 'tower'),
+    ...mirrored(
+      box(13.75, 0, 16.5, 2.6, 0.3, 'bridge', 3), box(24, 0, 4, 4, 3.3, 'tower'),
+      box(14, 0, 1.2, 1.2, 3, 'pillar'),
+      box(0, 31, 9, 1, 3, 'wall'), box(6.5, 11, 1.2, 1.2, 2.6, 'pillar'), box(-6.5, 11, 1.2, 1.2, 2.6, 'pillar'),
+      box(14, 12, 6, 2.4, 2.6, 'lime'), box(20.5, 16.5, 2.4, 6, 2.6, 'pink'), box(28, 11, 6, 2.4, 2.6, 'orange'),
+      box(12, 22, 2.4, 6, 2.6, 'orange'), box(20, 27, 6, 2.4, 2.6, 'blue'), box(20, 27, 6, 2.4, 2.6, 'pink', 2.6), box(30.5, 22, 2.4, 6, 2.6, 'lime'),
+      box(25.5, 20, 2, 2, 1.2, 'crate'), box(9, 15.5, 2, 2, 1.2, 'crate'), box(8, 28, 3, 1.4, 1.2, 'crate'), box(27, 31, 2, 2, 1.2, 'crate'), box(16, 31, 2, 2, 1.2, 'crate'),
+      box(-14, 11, 2.4, 6, 2.6, 'blue'), box(-20.5, 13, 6, 2.4, 2.6, 'orange'), box(-29, 15, 2.4, 6, 2.6, 'pink'),
+      box(-13, 21, 6, 2.4, 2.6, 'lime'), box(-22.5, 22, 2.4, 6, 2.6, 'blue'), box(-12, 30, 2.4, 6, 2.6, 'pink'), box(-29, 29, 6, 2.4, 2.6, 'orange'),
+      box(-20, 30, 2, 2, 1.2, 'crate'), box(-9, 16.5, 2, 2, 1.2, 'crate'), box(-18, 26, 2, 2, 1.2, 'crate'), box(-26, 8, 2, 2, 1.2, 'crate'), box(-30, 22.5, 2, 2, 1.2, 'crate'),
+    ),
+  ],
+  spawns: [[33, 33], [-33, -33], [33, -33], [-33, 33], [0, 27], [0, -27], [31, 5], [-31, -5], [16, 17], [-16, -17], [-26, 18.5], [26, -18.5]],
+  pickups: [
+    { x: 0, z: 0, y: 5.2, kind: 'mega' },
+    ...spin([{ x: 24, z: 0, y: 3.3, kind: 'charge' }, { x: 16, z: 21, y: 0, kind: 'heal' }, { x: -17, z: 17, y: 0, kind: 'charge' }, { x: -26, z: 25.5, y: 0, kind: 'heal' }, { x: 20, z: 27, y: 5.2, kind: 'charge' }]),
+  ],
+  pads: spin([{ x: 0, z: 4.3, y: 1.2, v: 14 }, { x: 24, z: 3.6, y: 0, v: 12.2 }, { x: 20, z: 23.8, y: 0, v: 14.6 }, { x: -17.5, z: 21, y: 0, v: 11.6 }]),
+  warps: [{ x: 33.5, z: 0, to: 1 }, { x: -33.5, z: 0, to: 0 }, { x: 0, z: 34, to: 3 }, { x: 0, z: -34, to: 2 }],
+  lanes: spin([{ x: 0, z: 19, w: 3, d: 15 }]),
+};
 
-export const PICKUPS = [
-  { x: 0, z: 6, kind: 'heal' }, { x: 0, z: -6, kind: 'heal' }, { x: 18.8, z: 7, kind: 'charge' }, { x: -18.8, z: -7, kind: 'charge' },
-];
+export const MAPS = { arena: ARENA, harbor: HARBOR };
+export const cleanMap = (id) => (typeof id === 'string' && Object.hasOwn(MAPS, id) ? id : 'arena');
 
-export const NODES = [
-  [0, 6], [0, -6], [6.5, 0], [-6.5, 0], [7, 7], [-7, -7], [7, -7], [-7, 7], [11, 5], [-11, -5], [10.5, -4], [-10.5, 3.2], [4, 12], [-4, -12], [-4, 12], [4, -12],
-  [10, 14], [-10, -14], [18.8, 4], [-18.8, -4], [18.8, 12], [-18.8, -12], [19.5, 19.5], [-19.5, -19.5], [0, 18], [0, -18], [-10, 14], [10, -14], [-15, 5], [15, -5],
-  [-19.5, 17], [19.5, -17], [16, 14], [-16, -14], [-15, 16], [15, -16],
-];
-
-export function settle(x, z) {
-  let px = Math.max(-HALF + RADIUS, Math.min(HALF - RADIUS, x));
-  let pz = Math.max(-HALF + RADIUS, Math.min(HALF - RADIUS, z));
+export function settle(map, x, z, y = 0) {
+  const edge = map.half - RADIUS;
+  let px = Math.max(-edge, Math.min(edge, x));
+  let pz = Math.max(-edge, Math.min(edge, z));
   for (let pass = 0; pass < 2; pass += 1) {
-    for (const b of BOXES) {
+    for (const b of map.boxes) {
+      if (b.y >= y + TALL || b.y + b.h <= y + STEP) continue;
       const nx = Math.max(b.x - b.w / 2, Math.min(b.x + b.w / 2, px));
       const nz = Math.max(b.z - b.d / 2, Math.min(b.z + b.d / 2, pz));
       const dx = px - nx;
@@ -64,12 +100,52 @@ export function settle(x, z) {
   return [px, pz];
 }
 
-export function wallAt(from, dir, limit = 60) {
+const over = (b, x, z, pad) => Math.abs(x - b.x) < b.w / 2 + pad && Math.abs(z - b.z) < b.d / 2 + pad;
+
+export function groundAt(map, x, z, y) {
+  let best = 0;
+  for (const b of map.boxes) {
+    const top = b.y + b.h;
+    if (top > best && top <= y + STEP + 0.001 && over(b, x, z, 0.22)) best = top;
+  }
+  return best;
+}
+
+export const padAt = (map, x, z, y) => map.pads.find((p) => Math.abs(y - p.y) < 0.3 && Math.hypot(p.x - x, p.z - z) < 0.95);
+export const laneAt = (map, x, z, y) => map.lanes.some((l) => y < 0.3 && Math.abs(x - l.x) < l.w / 2 && Math.abs(z - l.z) < l.d / 2);
+
+export function glide(map, body, dx, dz, dt) {
+  [body.x, body.z] = settle(map, body.x + dx, body.z + dz, body.y);
+  const floor = groundAt(map, body.x, body.z, body.y);
+  body.vy = Math.max(-20, body.vy - GRAVITY * dt);
+  let y = body.y + body.vy * dt;
+  if (body.vy > 0) {
+    for (const b of map.boxes) {
+      if (b.y > body.y + TALL - 0.05 && b.y < y + TALL && over(b, body.x, body.z, 0.2)) {
+        y = b.y - TALL;
+        body.vy = 0;
+      }
+    }
+  }
+  body.grounded = y <= floor && body.vy <= 0;
+  if (body.grounded) {
+    y = floor;
+    body.vy = 0;
+  }
+  body.y = y;
+  const pad = body.grounded && padAt(map, body.x, body.z, y);
+  if (!pad) return false;
+  body.vy = pad.v;
+  body.grounded = false;
+  return true;
+}
+
+export function wallAt(map, from, dir, limit = 90) {
   let best = limit;
   if (dir[1] < 0) best = Math.min(best, from[1] / -dir[1]);
-  for (const b of BOXES) {
-    const low = [b.x - b.w / 2, 0, b.z - b.d / 2];
-    const high = [b.x + b.w / 2, b.h, b.z + b.d / 2];
+  for (const b of map.boxes) {
+    const low = [b.x - b.w / 2, b.y, b.z - b.d / 2];
+    const high = [b.x + b.w / 2, b.y + b.h, b.z + b.d / 2];
     let near = 0;
     let far = best;
     for (let a = 0; a < 3 && near <= far; a += 1) {
@@ -89,17 +165,18 @@ export function wallAt(from, dir, limit = 60) {
 
 export const aimFrom = (yaw, pitch) => [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
 
-export function canSee(a, b) {
+export function canSee(map, a, b) {
   const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
   const length = Math.hypot(...d);
   if (length < 0.01) return true;
-  return wallAt(a, d.map((v) => v / length), length) >= length - 0.01;
+  return wallAt(map, a, d.map((v) => v / length), length) >= length - 0.01;
 }
 
-export function castShot(from, dir, targets, assist = 1) {
-  const wall = wallAt(from, dir);
+export function castShot(map, from, dir, targets, assist = 1) {
+  const wall = wallAt(map, from, dir);
   let best = null;
   for (const target of targets) {
+    const feet = target.y ?? 0;
     const dx = target.x - from[0];
     const dz = target.z - from[2];
     const flat = Math.hypot(dir[0], dir[2]);
@@ -107,15 +184,35 @@ export function castShot(from, dir, targets, assist = 1) {
     const t = (dx * dir[0] + dz * dir[2]) / (flat * flat);
     if (t <= 0) continue;
     const side = Math.abs(dx * dir[2] - dz * dir[0]) / flat;
-    const y = from[1] + dir[1] * t;
+    const y = from[1] + dir[1] * t - feet;
     const pad = 0.05 + t * 0.01 * assist + Math.max(0, assist - 1) * 0.22;
     if (side > 0.3 + pad || y < -pad || y > 1.8 + pad) continue;
-    const front = Math.max(0, t - 0.3);
-    if (front > wall || (best && best.distance < t)) continue;
-    const spot = [target.x, Math.max(0.2, Math.min(1.7, y)), target.z];
-    if (wall < t && !canSee(from, spot)) continue;
+    if (Math.max(0, t - 0.3) > wall || (best && best.distance < t)) continue;
+    if (wall < t && !canSee(map, from, [target.x, feet + Math.max(0.2, Math.min(1.7, y)), target.z])) continue;
     const zone = y > 1.42 && side < 0.2 + pad ? 'head' : y < 0.75 || side > 0.26 + pad * 0.6 ? 'limb' : 'body';
     best = { target, zone, distance: t, near: Math.max(0, Math.min(1, 1.15 - t / 13)) };
   }
   return { hit: best, reach: best ? best.distance : wall };
+}
+
+export const openPath = (map, a, b) => {
+  const far = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+  const [ox, oz] = [((b[1] - a[1]) / far) * 0.42, (-(b[0] - a[0]) / far) * 0.42];
+  return [-1, 1].every((s) => canSee(map, [a[0] + ox * s, 0.5, a[1] + oz * s], [b[0] + ox * s, 0.5, b[1] + oz * s]));
+};
+
+for (const map of Object.values(MAPS)) {
+  const spots = [];
+  for (let x = -map.half + 2; x <= map.half - 2; x += 4) {
+    for (let z = -map.half + 2; z <= map.half - 2; z += 4) {
+      const [sx, sz] = settle(map, x, z);
+      const near = Math.hypot(sx - x, sz - z) < 0.6 ? [sx, sz] : null;
+      if (near && !map.pads.some((p) => Math.hypot(p.x - sx, p.z - sz) < 1.2) && !map.warps.some((w) => Math.hypot(w.x - sx, w.z - sz) < 1.4)) spots.push(near);
+    }
+  }
+  map.links = spots.map((a) => spots.map((b, i) => i).filter((i) => {
+    const far = Math.hypot(spots[i][0] - a[0], spots[i][1] - a[1]);
+    return far > 1 && far < 13 && openPath(map, a, spots[i]);
+  }));
+  map.nodes = spots;
 }
