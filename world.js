@@ -4,6 +4,7 @@ import {
 } from './public/js/rules.js';
 import {
   MAPS, EYE, SPEED, LANE_BOOST, JUMP, WORLD_GOAL, WORLD_SIZE, cleanMap, settle, glide, groundAt, padAt, laneAt, castShot, canSee, aimFrom, openPath,
+  BOMB, CELL, throwBomb, rollBomb, cellHit, blastAt,
 } from './public/js/world-map.js';
 
 const TICK_MS = 66;
@@ -22,6 +23,8 @@ export class World {
     Object.assign(this, { code, online, bots, respawnMs, restMs, goal, onEmpty });
     this.members = [];
     this.nextId = 1;
+    this.bombs = [];
+    this.nextBomb = 1;
     this.phase = 'live';
     this.setMap(cleanMap(map));
     this.last = Date.now();
@@ -30,7 +33,9 @@ export class World {
 
   setMap(id) {
     this.map = MAPS[id];
+    this.bombs = [];
     this.pickups = this.map.pickups.map((p, n) => ({ ...p, id: n, backAt: 0 }));
+    this.cells = this.map.cells.map((c, n) => ({ ...c, id: n, backAt: 0, fuseAt: 0 }));
   }
 
   get people() {
@@ -68,7 +73,7 @@ export class World {
     this.send(member, { t: 'joined', kind: 'world', code: this.code, token: member.token });
     this.send(member, { t: 'world', you: member.id, code: this.code, online: this.online, goal: this.goal, phase: this.phase, map: this.map.id, now: Date.now() });
     this.send(member, { t: 'place', x: member.x, z: member.z, h: member.y, yaw: member.yaw, seq: member.seq });
-    this.send(member, { t: 'pickups', off: this.pickups.filter((p) => p.backAt).map((p) => p.id) });
+    this.send(member, { t: 'pickups', off: this.pickups.filter((p) => p.backAt).map((p) => p.id), cells: this.cells.filter((c) => c.backAt).map((c) => c.id) });
   }
 
   resume(member, ws) {
@@ -131,7 +136,7 @@ export class World {
     const [x, z] = this.map.spawns.map((s) => ({ s, value: room(s) + Math.random() * 6 })).sort((a, b) => b.value - a.value)[0].s;
     Object.assign(member, {
       x, z, y: 0, vy: 0, base: 0, airAt: Date.now(), padUntil: 0, fastUntil: 0, warpAt: 0, yaw: Math.atan2(x, z), pitch: 0, hp: MAX_HP, shield: 0, shieldUsed: false, ammo: fullAmmo(), readyAt: {}, nextFire: 0, chillUntil: 0, overUntil: 0,
-      deadUntil: 0, safeUntil: Date.now() + 2000, movedAt: Date.now(), budget: 1, past: [], gun: member.loadout[0], seq: member.seq + 1, goalNode: null, target: null,
+      deadUntil: 0, safeUntil: Date.now() + 2000, movedAt: Date.now(), budget: 1, past: [], gun: member.loadout[0], bombs: BOMB.max, bombAt: 0, refillAt: 0, px: 0, pz: 0, seq: member.seq + 1, goalNode: null, target: null,
     });
     this.send(member, { t: 'place', x, z, h: 0, yaw: member.yaw, seq: member.seq, fresh: true });
   }
@@ -140,6 +145,7 @@ export class World {
     if (msg.t === 'move') return this.move(member, msg);
     if (this.phase !== 'live' || member.deadUntil) return undefined;
     if (msg.t === 'fire') return this.fire(member, msg);
+    if (msg.t === 'throw') return this.toss(member, msg);
     if (msg.t === 'reload' && member.loadout.includes(msg.w)) {
       member.ammo[msg.w] = WEAPONS[msg.w].mag;
       member.readyAt[msg.w] = Date.now() + WEAPONS[msg.w].reload;
@@ -175,6 +181,7 @@ export class World {
     const blocked = step > 0.3 && !canSee(map, [member.x, member.y + 0.6, member.z], [sx, h + 0.6, sz]);
     if (step > member.budget || Math.hypot(sx - x, sz - z) > 0.15 || blocked || flying) {
       member.seq += 1;
+      [member.x, member.z] = settle(map, member.x, member.z, member.y);
       this.send(member, { t: 'place', x: member.x, z: member.z, h: member.y, seq: member.seq });
       return;
     }
@@ -224,35 +231,114 @@ export class World {
     const at = Math.max(now - REWIND_MS, Math.min(now, Number(msg.at) || now));
     const targets = this.members.filter((m) => m !== shooter && !m.deadUntil && now >= m.safeUntil).map((m) => this.spotOf(m, at));
     const { hit, reach } = castShot(this.map, from, dir, targets, weapon.assist);
-    this.tell({ t: 'shot', by: shooter.id, w: id, to: from.map((v, i) => round(v + dir[i] * reach)), hit: !!hit });
-    if (hit) this.damage(shooter, hit.target.member, id, hit.zone, hit.near);
+    const struck = cellHit(this.map, this.cells, from, dir, reach);
+    const end = struck?.distance ?? reach;
+    this.tell({ t: 'shot', by: shooter.id, w: id, to: from.map((v, i) => round(v + dir[i] * end)), hit: !!hit && !struck });
+    if (struck) this.burst(struck.cell, shooter);
+    else if (hit) this.damage(shooter, hit.target.member, id, hit.zone, hit.near);
   }
 
   damage(shooter, target, id, zone, near) {
     const weapon = WEAPONS[id];
     const now = Date.now();
     const damage = damageFor(id, zone, near, now < shooter.overUntil);
-    const absorbed = weapon.pierce ? 0 : Math.min(target.shield, damage);
+    const taken = this.wound(shooter, target, damage, { id, zone, pierce: weapon.pierce, chill: !!weapon.chill });
+    if (weapon.leech) shooter.hp = Math.min(MAX_HP, shooter.hp + Math.round(taken * weapon.leech));
+    if (weapon.chill) target.chillUntil = now + CHILL_MS;
+  }
+
+  wound(shooter, target, damage, { id, zone, pierce = false, chill = false }) {
+    const now = Date.now();
+    const absorbed = pierce ? 0 : Math.min(target.shield, damage);
     target.shield -= absorbed;
     const taken = Math.min(target.hp, damage - absorbed);
     target.hp -= taken;
-    if (weapon.leech) shooter.hp = Math.min(MAX_HP, shooter.hp + Math.round(taken * weapon.leech));
-    if (weapon.chill) target.chillUntil = now + CHILL_MS;
-    if (now >= shooter.overUntil) shooter.charge = Math.min(100, shooter.charge + damage * 0.5);
-    if (now >= target.overUntil) target.charge = Math.min(100, target.charge + damage * 0.25);
-    this.send(shooter, { t: 'dealt', to: target.id, damage, zone, absorbed });
-    this.send(target, { t: 'hurt', by: shooter.id, damage, absorbed, chill: !!weapon.chill, x: round(shooter.x), z: round(shooter.z) });
-    if (target.bot && Math.random() < 0.6) target.target = shooter.id;
-    if (target.hp > 0) return;
+    const self = shooter === target;
+    if (!self && now >= shooter.overUntil) shooter.charge = Math.min(100, shooter.charge + damage * 0.5);
+    if (!self && now >= target.overUntil) target.charge = Math.min(100, target.charge + damage * 0.25);
+    if (!self) this.send(shooter, { t: 'dealt', to: target.id, damage, zone, absorbed });
+    this.send(target, { t: 'hurt', by: shooter.id, damage, absorbed, chill, x: round(shooter.x), z: round(shooter.z) });
+    if (target.bot && !self && Math.random() < 0.6) target.target = shooter.id;
+    if (target.hp > 0) return taken;
     target.deadUntil = now + this.respawnMs;
-    shooter.tags += 1;
+    if (!self) shooter.tags += 1;
     this.tell({ t: 'tagged', by: shooter.id, who: target.id, w: id });
     this.roster();
-    if (shooter.tags >= this.goal) this.finish(shooter);
+    if (shooter.tags >= this.goal && this.phase === 'live') this.finish(shooter);
+    return taken;
+  }
+
+  toss(member, { y, p }) {
+    const now = Date.now();
+    if (!Number.isFinite(y) || !Number.isFinite(p) || member.bombs < 1 || now < member.bombAt) return;
+    member.bombs -= 1;
+    member.bombAt = now + BOMB.gap;
+    if (!member.refillAt) member.refillAt = now + BOMB.refill;
+    member.safeUntil = 0;
+    const bomb = { ...throwBomb([member.x, member.y + EYE, member.z], y, Math.max(-1.5, Math.min(1.5, p))), id: this.nextBomb, by: member.id, bornAt: now };
+    this.nextBomb += 1;
+    this.bombs.push(bomb);
+    this.tell({ t: 'bomb', id: bomb.id, by: member.id, s: [bomb.x, bomb.y, bomb.z, bomb.vx, bomb.vy, bomb.vz].map((v) => round(v, 1000)) });
+  }
+
+  burst(cell, by) {
+    if (cell.backAt) return;
+    cell.backAt = Date.now() + CELL.back;
+    cell.fuseAt = 0;
+    this.blast([cell.x, cell.y + 0.9, cell.z], by, CELL, { cell: cell.id });
+  }
+
+  blast(spot, by, { radius, damage }, extra) {
+    this.tell({ t: 'boom', at: spot.map((v) => round(v)), by: by.id, ...extra });
+    const now = Date.now();
+    for (const cell of this.cells) {
+      if (cell.backAt || cell.fuseAt || Math.hypot(cell.x - spot[0], cell.y + 0.9 - spot[1], cell.z - spot[2]) > radius) continue;
+      if (!canSee(this.map, spot, [cell.x, cell.y + 0.9, cell.z])) continue;
+      Object.assign(cell, { fuseAt: now + 160, litBy: by.id });
+    }
+    for (const m of [...this.members]) {
+      if (m.deadUntil || now < m.safeUntil) continue;
+      const power = blastAt(this.map, spot, m, radius);
+      if (!power) continue;
+      const far = Math.hypot(m.x - spot[0], m.z - spot[2]) || 1;
+      const push = { x: ((m.x - spot[0]) / far) * power * 9, z: ((m.z - spot[2]) / far) * power * 9, y: 4 + power * 5 };
+      Object.assign(m, { padUntil: now + 2800, fastUntil: now + 1400, budget: m.budget + 3 });
+      if (m.bot) Object.assign(m, { px: push.x, pz: push.z, vy: push.y, y: m.y + 0.02 });
+      else this.send(m, { t: 'push', x: round(push.x), y: round(push.y), z: round(push.z) });
+      const boost = now < by.overUntil ? 1.5 : 1;
+      this.wound(by, m, Math.round(damage * power * (m === by ? 0.35 : boost)), { id: 'bomb', zone: 'body' });
+      if (this.phase !== 'live') return;
+    }
+  }
+
+  runBombs(now, dt) {
+    for (const bomb of [...this.bombs]) {
+      const by = this.members.find((m) => m.id === bomb.by);
+      rollBomb(this.map, bomb, dt);
+      const touched = now - bomb.bornAt > 90 && this.members.some((m) => m.id !== bomb.by && !m.deadUntil && now >= m.safeUntil && Math.hypot(m.x - bomb.x, m.z - bomb.z) < 0.6 && bomb.y > m.y - 0.1 && bomb.y < m.y + 1.9);
+      if (by && !touched && now - bomb.bornAt < BOMB.fuse) continue;
+      this.bombs = this.bombs.filter((b) => b !== bomb);
+      if (by) this.blast([bomb.x, bomb.y, bomb.z], by, BOMB, { id: bomb.id });
+      else this.tell({ t: 'boom', id: bomb.id, at: null });
+      if (this.phase !== 'live') return;
+    }
+    for (const cell of this.cells) {
+      if (cell.fuseAt && now >= cell.fuseAt) {
+        const by = this.members.find((m) => m.id === cell.litBy);
+        cell.fuseAt = 0;
+        if (by) this.burst(cell, by);
+      }
+      if (cell.backAt && now >= cell.backAt) {
+        cell.backAt = 0;
+        this.tell({ t: 'cell', id: cell.id });
+      }
+      if (this.phase !== 'live') return;
+    }
   }
 
   finish(winner) {
     this.phase = 'over';
+    this.bombs = [];
     this.tell({ t: 'won', by: winner.id, next: this.restMs });
     this.restTimer = setTimeout(() => {
       this.phase = 'live';
@@ -262,7 +348,10 @@ export class World {
         this.setMap(ids[(ids.indexOf(this.map.id) + 1) % ids.length]);
         this.balance();
       }
+      this.cells.forEach((c) => Object.assign(c, { backAt: 0, fuseAt: 0 }));
+      this.pickups.forEach((q) => { q.backAt = 0; });
       this.tell({ t: 'map', map: this.map.id });
+      this.tell({ t: 'pickups', off: [], cells: [] });
       this.members.forEach((m) => this.spawn(m));
       this.tell({ t: 'again' });
       this.roster();
@@ -294,13 +383,22 @@ export class World {
     const [gx, gz] = [bot.goalNode[0] - bot.x, bot.goalNode[1] - bot.z];
     const far = Math.hypot(gx, gz) || 1;
     const pace = (foe ? 1.7 : 2.9) * dt;
-    glide(map, bot, (gx / far) * pace, (gz / far) * pace, dt);
+    glide(map, bot, (gx / far) * pace + bot.px * dt, (gz / far) * pace + bot.pz * dt, dt);
+    const fade = Math.exp(-dt * (bot.grounded ? 9 : 1.4));
+    bot.px *= fade;
+    bot.pz *= fade;
     if (bot.grounded && Math.random() < (foe ? 0.03 : 0.004)) bot.vy = JUMP;
     const wanted = foe ? Math.atan2(-(foe.x - bot.x), -(foe.z - bot.z)) : Math.atan2(-gx, -gz);
     const off = turn(bot.yaw, wanted);
     bot.yaw = turn(0, bot.yaw + Math.sign(off) * Math.min(Math.abs(off), dt * 4.5));
     bot.pitch = 0;
     if (!foe || now < (bot.shootAt ?? 0) || Math.abs(off) > 0.25) return;
+    const reach = Math.hypot(foe.x - bot.x, foe.z - bot.z);
+    if (bot.bombs && reach > 6 && reach < 15 && Math.random() < 0.05) {
+      this.toss(bot, { y: wanted + (Math.random() - 0.5) * 0.16, p: reach * 0.022 - 0.08 + Math.atan2(foe.y - bot.y, reach) });
+      bot.shootAt = now + 700;
+      return;
+    }
     const gun = bot.loadout[0];
     const weapon = WEAPONS[gun];
     if (bot.ammo[gun] <= 0) {
@@ -324,6 +422,12 @@ export class World {
       m.past.push({ t: now, x: m.x, z: m.z, y: m.y });
       if (m.past.length > 12) m.past.shift();
     }
+    if (this.phase === 'live') this.runBombs(now, dt);
+    for (const m of this.members) {
+      if (!m.refillAt || now < m.refillAt) continue;
+      m.bombs = Math.min(BOMB.max, m.bombs + 1);
+      m.refillAt = m.bombs < BOMB.max ? now + BOMB.refill : 0;
+    }
     for (const p of this.pickups) {
       if (p.backAt) {
         if (now < p.backAt) continue;
@@ -334,7 +438,7 @@ export class World {
       if (!taker) continue;
       if (p.kind === 'heal') taker.hp = Math.min(MAX_HP, taker.hp + 40);
       else if (p.kind === 'charge') taker.charge = Math.min(100, taker.charge + 50);
-      else Object.assign(taker, { hp: MAX_HP, shield: SHIELD_HP, charge: 100 });
+      else Object.assign(taker, { hp: MAX_HP, shield: SHIELD_HP, charge: 100, bombs: BOMB.max });
       p.backAt = now + (p.kind === 'mega' ? 40000 : 15000);
       this.tell({ t: 'pickup', id: p.id, on: false, by: taker.id });
     }
@@ -344,7 +448,7 @@ export class World {
     ]);
     const text = JSON.stringify(list);
     for (const m of this.members) {
-      if (m.ws?.readyState === 1 && m.ws.bufferedAmount < 60000) m.ws.send(`{"t":"snap","now":${now},"me":[${m.shield},${Math.round(m.charge)},${m.shieldUsed ? 1 : 0}],"p":${text}}`);
+      if (m.ws?.readyState === 1 && m.ws.bufferedAmount < 60000) m.ws.send(`{"t":"snap","now":${now},"me":[${m.shield},${Math.round(m.charge)},${m.shieldUsed ? 1 : 0},${m.bombs}],"p":${text}}`);
     }
   }
 }

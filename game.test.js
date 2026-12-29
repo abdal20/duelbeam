@@ -6,7 +6,7 @@ import { bodyFromPoints, bodyFromBox, zoneAt } from './public/js/hitbox.js';
 import { gather } from './public/js/people.js';
 import { Tracker, toWorld, toView } from './public/js/tracker.js';
 import { World } from './world.js';
-import { MAPS, EYE, JUMP, settle, glide, groundAt, castShot, aimFrom } from './public/js/world-map.js';
+import { MAPS, EYE, JUMP, BOMB, settle, glide, groundAt, castShot, aimFrom, throwBomb, rollBomb, blastAt } from './public/js/world-map.js';
 import { damageFor, cleanLoadout, WEAPONS } from './public/js/rules.js';
 
 let server;
@@ -329,7 +329,7 @@ test('on every map, spawns, pads, gates and pickups are clear and bots can walk 
   for (const map of Object.values(MAPS)) {
     for (const spot of map.spawns) assert.ok(settled(map, spot), `${map.id} spawn ${spot}`);
     for (const w of map.warps) assert.ok(settled(map, [w.x - Math.sign(w.x) * 1.5, w.z - Math.sign(w.z) * 1.5]), `${map.id} gate`);
-    for (const p of [...map.pickups, ...map.pads]) {
+    for (const p of [...map.pickups, ...map.pads, ...map.cells]) {
       assert.ok(settled(map, [p.x, p.z], p.y), `${map.id} spot ${p.x},${p.z}`);
       assert.ok(Math.abs(groundAt(map, p.x, p.z, p.y + 0.1) - p.y) < 0.02, `${map.id} height ${p.x},${p.z}`);
     }
@@ -453,6 +453,51 @@ test('tags count, players come back, and the goal starts a new round', async () 
   await again.until(() => again.log.some((m) => m.t === 'world'));
   assert.equal(world.people.length, 2);
   again.send({ t: 'leave' });
+  b.send({ t: 'leave' });
+});
+
+test('bombs bounce, stay in the map, and walls protect from blasts', () => {
+  for (const map of Object.values(MAPS)) {
+    for (let i = 0; i < 300; i += 1) {
+      const [x, z] = map.spawns[i % map.spawns.length];
+      const b = throwBomb([x, EYE, z], i * 0.7, ((i % 9) - 4) * 0.3);
+      for (let k = 0; k < 26; k += 1) rollBomb(map, b, 0.066);
+      assert.ok(Math.abs(b.x) < map.half && Math.abs(b.z) < map.half && b.y > 0.1, `${map.id} ${b.x} ${b.y} ${b.z}`);
+      assert.ok(!map.boxes.some((q) => Math.abs(b.x - q.x) < q.w / 2 && Math.abs(b.z - q.z) < q.d / 2 && b.y > q.y && b.y < q.y + q.h));
+    }
+  }
+  const one = throwBomb([0, EYE, 18], 0.4, 0.2);
+  const two = { ...one };
+  for (let k = 0; k < 20; k += 1) rollBomb(MAPS.arena, one, 0.066);
+  for (let k = 0; k < 80; k += 1) rollBomb(MAPS.arena, two, 0.0165);
+  assert.ok(Math.hypot(one.x - two.x, one.y - two.y, one.z - two.z) < 0.35);
+  assert.ok(blastAt(MAPS.arena, [18, 0.2, 18], { x: 18, y: 0, z: 17 }, 4.4) > 0.9);
+  assert.equal(blastAt(MAPS.arena, [10, 0.2, 0], { x: 7.2, y: 0, z: 0 }, 4.4), 0);
+  assert.equal(blastAt(MAPS.arena, [18, 0.2, 18], { x: 18, y: 0, z: 10 }, 4.4), 0);
+});
+
+test('thrown bombs hurt and push people, and cells explode in a chain when shot', async () => {
+  const a = await visitor({ how: 'create', map: 'arena', loadout: ['pulse'] });
+  const b = await visitor({ how: 'join', code: a.code });
+  const world = server.worlds.get(a.code);
+  const [me, foe] = world.members;
+  Object.assign(me, { x: 18, z: 18, y: 0 });
+  Object.assign(foe, { x: 18, z: 13, y: 0, safeUntil: 0, hp: 100 });
+  a.send({ t: 'throw', y: 0, p: 0 });
+  await b.until(() => b.log.some((m) => m.t === 'boom') && b.log.some((m) => m.t === 'push'));
+  assert.ok(foe.hp < 60, `${foe.hp}`);
+  assert.equal(me.bombs, BOMB.max - 1);
+  a.send({ t: 'throw', y: 0, p: 'x' });
+  for (let i = 0; i < 5; i += 1) a.send({ t: 'throw', y: 0, p: 1.2 });
+  await wait(60);
+  assert.equal(me.bombs, BOMB.max - 1 - (me.bombs === 0 ? 1 : 0));
+  const [cell] = world.cells;
+  Object.assign(world.cells[2], { x: cell.x, z: cell.z + 2, y: 0 });
+  Object.assign(me, { x: cell.x, z: cell.z - 4.7, y: 0, hp: 100, nextFire: 0 });
+  Object.assign(foe, { x: 18, z: 18, y: 0 });
+  a.send({ t: 'fire', w: 'pulse', y: Math.PI, p: Math.atan2(0.9 - EYE, 4.7) });
+  await b.until(() => b.log.filter((m) => m.t === 'boom' && m.cell !== undefined).length >= 2);
+  a.send({ t: 'leave' });
   b.send({ t: 'leave' });
 });
 

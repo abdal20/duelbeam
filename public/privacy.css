@@ -1,5 +1,0 @@
-body { margin: 0; background: #1b1424; color: #f4eee2; font: 17px/1.5 -apple-system, system-ui, sans-serif; }
-main { max-width: 640px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 20px) 24px calc(env(safe-area-inset-bottom) + 40px); }
-h1 { font-size: 34px; line-height: 1.1; }
-h2 { margin-top: 28px; font-size: 21px; }
-a { color: #d8ff3e; display: inline-block; padding: 10px 0; }

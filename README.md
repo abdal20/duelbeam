@@ -44,7 +44,7 @@ Run it again after every change. `render.yaml` lets you host the server on Rende
 - `public/js/scene.js`: 3D blasters, drones and the start screen
 - `public/js/solo.js`: drone waves and bosses
 - `public/js/main.js`: screens, controls and HUD
-- `world.js`: the online world on the server, with movement checks, hits, rounds and bots
+- `world.js`: the online world on the server, with movement checks, hits, bombs, rounds and bots
 - `public/js/world-map.js`: the maps, jumping, jump pads and hits, used by the server and the game
 - `public/js/world.js`: draws the arena and the fighters
 - `play.js`: starts the game and the phone link

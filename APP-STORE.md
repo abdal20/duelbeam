@@ -11,7 +11,7 @@
 
 ## How the app follows the rules
 
-- 1.1 Violence: the blasters look like laser tag toys, with bright shells, orange tips and beams. Players are tagged. There is no blood, injury or death.
+- 1.1 Violence: the blasters look like laser tag toys, with bright shells, orange tips and beams. Players are tagged. Bombs are glowing energy balls that knock robots back. There is no blood, injury or death.
 - 1.4 Safety: the rules screen appears before the first game and can be opened again from the start screen.
 - 2.5.2 No downloaded code: the game and the AI files are inside the app.
 - 4.2 More than a website: it uses the camera, motion and haptics, and drones work with no internet.

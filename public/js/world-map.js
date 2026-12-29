@@ -6,6 +6,8 @@ export const SPEED = 4.8;
 export const LANE_BOOST = 1.75;
 export const GRAVITY = 18;
 export const JUMP = 6.8;
+export const BOMB = { max: 2, refill: 9000, fuse: 1700, speed: 15, lift: 3, gravity: 17, radius: 4.4, damage: 88, gap: 450 };
+export const CELL = { radius: 5, damage: 80, back: 20000, size: 0.55 };
 export const WORLD_GOAL = 15;
 export const WORLD_SIZE = 12;
 
@@ -32,6 +34,7 @@ const ARENA = {
   spawns: [[19.5, 19.5], [-19.5, -19.5], [19.5, -19.5], [-19.5, 19.5], [0, 19.5], [0, -19.5], [20.5, 4], [-20.5, -4], [11, 12], [-11, -12]],
   pickups: spin([{ x: 0, z: 6, y: 0, kind: 'heal' }, { x: 18.8, z: 7, y: 0, kind: 'charge' }]),
   pads: spin([{ x: 0, z: 12, y: 0, v: 11.6 }, { x: 11, z: -2, y: 0, v: 11.6 }]),
+  cells: spin([{ x: 10.7, z: 5.2, y: 0 }, { x: 0, z: 16.5, y: 0 }, { x: -11, z: 14.5, y: 0 }]),
   warps: [],
   lanes: [],
 };
@@ -61,6 +64,7 @@ const HARBOR = {
     ...spin([{ x: 24, z: 0, y: 3.3, kind: 'charge' }, { x: 16, z: 21, y: 0, kind: 'heal' }, { x: -17, z: 17, y: 0, kind: 'charge' }, { x: -26, z: 25.5, y: 0, kind: 'heal' }, { x: 20, z: 27, y: 5.2, kind: 'charge' }]),
   ],
   pads: spin([{ x: 0, z: 4.3, y: 1.2, v: 14 }, { x: 24, z: 3.6, y: 0, v: 12.2 }, { x: 20, z: 23.8, y: 0, v: 14.6 }, { x: -17.5, z: 21, y: 0, v: 11.6 }]),
+  cells: spin([{ x: 4.6, z: 4.6, y: 1.2 }, { x: 10, z: 8, y: 0 }, { x: 24, z: 14, y: 0 }, { x: 16.5, z: 24, y: 0 }, { x: 28, z: 26, y: 0 }, { x: -18, z: 9, y: 0 }, { x: -25.5, z: 26, y: 0 }, { x: -9, z: 24, y: 0 }]),
   warps: [{ x: 33.5, z: 0, to: 1 }, { x: -33.5, z: 0, to: 0 }, { x: 0, z: 34, to: 3 }, { x: 0, z: -34, to: 2 }],
   lanes: spin([{ x: 0, z: 19, w: 3, d: 15 }]),
 };
@@ -133,11 +137,62 @@ export function glide(map, body, dx, dz, dt) {
     body.vy = 0;
   }
   body.y = y;
+  if (!body.grounded) [body.x, body.z] = settle(map, body.x, body.z, y);
   const pad = body.grounded && padAt(map, body.x, body.z, y);
   if (!pad) return false;
   body.vy = pad.v;
   body.grounded = false;
   return true;
+}
+
+export function throwBomb(from, yaw, pitch) {
+  const flat = Math.cos(pitch) * BOMB.speed;
+  return { x: from[0], y: from[1] - 0.1, z: from[2], vx: -Math.sin(yaw) * flat, vy: Math.sin(pitch) * BOMB.speed + BOMB.lift, vz: -Math.cos(yaw) * flat };
+}
+
+export function rollBomb(map, b, dt) {
+  const size = 0.15;
+  const steps = Math.max(1, Math.ceil(dt / 0.011));
+  const t = dt / steps;
+  const inside = () => map.boxes.some((q) => Math.abs(b.x - q.x) < q.w / 2 + size && Math.abs(b.z - q.z) < q.d / 2 + size && b.y > q.y - size && b.y < q.y + q.h + size);
+  for (let i = 0; i < steps; i += 1) {
+    b.vy -= BOMB.gravity * t;
+    for (const [axis, speed] of [['x', 'vx'], ['z', 'vz'], ['y', 'vy']]) {
+      const before = b[axis];
+      b[axis] += b[speed] * t;
+      const out = axis === 'y' ? b.y < size : Math.abs(b[axis]) > map.half - size;
+      if (!out && !inside()) continue;
+      b[axis] = before;
+      b[speed] *= -0.48;
+      if (axis !== 'y') continue;
+      b.vx *= 0.72;
+      b.vz *= 0.72;
+      if (Math.abs(b.vy) < 0.8) b.vy = 0;
+    }
+  }
+  return b;
+}
+
+export function cellHit(map, cells, from, dir, limit) {
+  let best = null;
+  cells.forEach((cell) => {
+    if (cell.backAt) return;
+    const to = [cell.x - from[0], cell.y + 0.9 - from[1], cell.z - from[2]];
+    const t = to[0] * dir[0] + to[1] * dir[1] + to[2] * dir[2];
+    if (t <= 0 || t > limit || (best && best.distance < t)) return;
+    const miss = Math.hypot(to[0] - dir[0] * t, to[1] - dir[1] * t, to[2] - dir[2] * t);
+    if (miss < CELL.size) best = { cell, distance: t };
+  });
+  return best;
+}
+
+export function blastAt(map, spot, target, radius) {
+  const chest = [target.x, target.y + 0.95, target.z];
+  const far = Math.hypot(chest[0] - spot[0], chest[1] - spot[1], chest[2] - spot[2]);
+  if (far > radius) return 0;
+  const from = [spot[0], spot[1] + 0.25, spot[2]];
+  if (far > 0.9 && !canSee(map, from, chest) && !canSee(map, from, [target.x, target.y + 1.6, target.z])) return 0;
+  return 1 - Math.max(0, far - 0.9) / (radius - 0.9) * 0.75;
 }
 
 export function wallAt(map, from, dir, limit = 90) {

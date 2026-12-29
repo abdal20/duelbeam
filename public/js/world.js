@@ -1,6 +1,6 @@
-import { THREE, disposeTree, makePickup } from './scene.js';
+import { THREE, disposeTree, makePickup, halo } from './scene.js';
 import { WEAPONS, FINISHES, MAX_HP } from './rules.js';
-import { MAPS, EYE, SPEED, LANE_BOOST, JUMP, cleanMap, glide, groundAt, laneAt, castShot, aimFrom } from './world-map.js';
+import { MAPS, EYE, SPEED, LANE_BOOST, JUMP, cleanMap, glide, groundAt, laneAt, castShot, aimFrom, throwBomb, rollBomb, BOMB, CELL } from './world-map.js';
 
 const DELAY = 140;
 const SEND_MS = 66;
@@ -197,6 +197,22 @@ function buildArena(map) {
     caps.setColorAt(i, new THREE.Color([0xd8ff3e, 0x7fd4ff, 0xff6fb5, 0xffb02e][i % 4]).multiplyScalar(0.55));
   }
   group.add(towers, caps);
+  const cells = map.cells.map((c) => {
+    const cell = new THREE.Group();
+    cell.position.set(c.x, c.y + 0.9, c.z);
+    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.24, 1), glow(0xff6a2a));
+    const cage = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.72, 8, 1, true), new THREE.MeshStandardMaterial({ color: 0x2a2036, roughness: 0.4, metalness: 0.7, wireframe: true }));
+    const cap = new THREE.CylinderGeometry(0.36, 0.36, 0.1, 16);
+    const shell = new THREE.MeshStandardMaterial({ color: 0xff7a3d, roughness: 0.4, metalness: 0.3 });
+    for (const y of [-0.38, 0.38]) {
+      const lid = new THREE.Mesh(cap, shell);
+      lid.position.y = y;
+      cell.add(lid);
+    }
+    cell.add(core, cage, halo(0xff6a2a, 1.5, 0.55));
+    group.add(cell);
+    return cell;
+  });
   const items = map.pickups.map((p) => {
     const item = makePickup(p.kind);
     item.position.set(p.x, p.y + 0.8, p.z);
@@ -204,7 +220,7 @@ function buildArena(map) {
     group.add(item);
     return item;
   });
-  return { group, moving, items, theme };
+  return { group, moving, items, cells, theme };
 }
 
 const SHAPES = {
@@ -321,6 +337,29 @@ export class WorldGame {
       return { mesh, life: 0 };
     });
     this.nextBeam = 0;
+    this.bombs = new Map();
+    this.blasts = Array.from({ length: 6 }, () => {
+      const group = new THREE.Group();
+      const flash = halo(0xffe2b0, 1, 1);
+      const ball = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 3), new THREE.MeshBasicMaterial({ color: 0xff5a1f, transparent: true, depthWrite: false, toneMapped: false }));
+      const core = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 2), new THREE.MeshBasicMaterial({ color: 0xffd23e, transparent: true, depthWrite: false, toneMapped: false }));
+      const wave = new THREE.Mesh(new THREE.TorusGeometry(1, 0.05, 8, 56), soft(0xffd9a0, 0.9));
+      wave.rotation.x = Math.PI / 2;
+      group.add(ball, core, flash, wave);
+      group.visible = false;
+      scene.world.add(group);
+      return { group, flash, ball, core, wave, age: 1, size: 1 };
+    });
+    this.nextBlast = 0;
+    this.shake = 0;
+    this.push = { x: 0, z: 0 };
+    this.aiming = false;
+    this.dots = Array.from({ length: 20 }, () => {
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), glow(0xffb02e, 0.9));
+      dot.visible = false;
+      scene.world.add(dot);
+      return dot;
+    });
     this.names = new Map();
     this.others = new Map();
     this.list = [];
@@ -339,8 +378,14 @@ export class WorldGame {
     this.scene.world.fog = new THREE.Fog(this.built.theme.fog, ...this.built.theme.far);
   }
 
+  clearBombs() {
+    this.bombs.forEach(({ mesh }) => disposeTree(mesh));
+    this.bombs.clear();
+  }
+
   clearMap() {
     if (!this.built) return;
+    this.clearBombs();
     this.built.group.traverse((o) => o.material?.map?.dispose?.());
     disposeTree(this.built.group);
     this.built = null;
@@ -349,6 +394,9 @@ export class WorldGame {
   dispose() {
     this.others.forEach(({ model }) => dropFighter(model));
     this.beams.forEach(({ mesh }) => disposeTree(mesh));
+    this.blasts.forEach(({ group }) => disposeTree(group));
+    this.dots.forEach(disposeTree);
+    this.clearBombs();
     this.clearMap();
     this.scene.world.fog = null;
     this.scene.camera.far = 60;
@@ -383,6 +431,7 @@ export class WorldGame {
       if (msg.yaw !== undefined) Object.assign(this, { yaw: msg.yaw, pitch: 0 });
       if (msg.fresh) {
         this.dead = false;
+        this.push = { x: 0, z: 0 };
         this.events.fresh();
       }
     } else if (msg.t === 'snap') this.onSnap(msg);
@@ -395,7 +444,17 @@ export class WorldGame {
         this.eye = 0;
         this.events.warped();
       }
-    } else if (msg.t === 'pickups') this.built.items.forEach((item, id) => { item.visible = !msg.off.includes(id); });
+    } else if (msg.t === 'pickups') {
+      this.built.items.forEach((item, id) => { item.visible = !msg.off.includes(id); });
+      this.built.cells.forEach((cell, id) => { cell.visible = !(msg.cells ?? []).includes(id); });
+    } else if (msg.t === 'cell') this.built.cells[msg.id].visible = true;
+    else if (msg.t === 'bomb') this.addBomb(msg);
+    else if (msg.t === 'boom') this.explode(msg);
+    else if (msg.t === 'push') {
+      this.push = { x: msg.x, z: msg.z };
+      this.vy = msg.y;
+      this.grounded = false;
+    }
     else if (msg.t === 'pickup') {
       if (this.built.items[msg.id]) this.built.items[msg.id].visible = msg.on;
       if (msg.by === this.you) this.events.picked(this.map.pickups[msg.id].kind);
@@ -433,7 +492,7 @@ export class WorldGame {
       if (id === this.you) {
         this.alive = !(flags & 4);
         this.safe = !!(flags & 8);
-        this.events.self({ hp, shield: msg.me[0], charge: msg.me[1], shieldUsed: !!msg.me[2] });
+        this.events.self({ hp, shield: msg.me[0], charge: msg.me[1], shieldUsed: !!msg.me[2], bombs: msg.me[3] ?? 0 });
         continue;
       }
       let other = this.others.get(id);
@@ -449,6 +508,83 @@ export class WorldGame {
       if (before && Math.hypot(before.x - x, before.z - z) > 2.5) other.past = [];
       other.past.push({ t: msg.now, x, y, z, yaw, pitch });
       if (other.past.length > 14) other.past.shift();
+    }
+  }
+
+  addBomb({ id, by, s }) {
+    const color = by === this.you ? 0xd8ff3e : 0xff5a47;
+    const mesh = new THREE.Group();
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.15, 16, 12), new THREE.MeshStandardMaterial({ color: 0x2a2036, roughness: 0.3, metalness: 0.6 }));
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.035, 8, 24), glow(color));
+    const shine = halo(color, 0.8, 0.8);
+    mesh.add(ball, band, shine);
+    this.scene.world.add(mesh);
+    this.bombs.set(id, { mesh, shine, color, age: 0, x: s[0], y: s[1], z: s[2], vx: s[3], vy: s[4], vz: s[5] });
+    if (by !== this.you) this.events.heard('throw', 0.4);
+  }
+
+  explode({ id, cell, at }) {
+    const bomb = this.bombs.get(id);
+    if (bomb) {
+      disposeTree(bomb.mesh);
+      this.bombs.delete(id);
+    }
+    if (!at) return;
+    if (cell !== undefined && this.built.cells[cell]) this.built.cells[cell].visible = false;
+    const spot = new THREE.Vector3(...at);
+    const blast = this.blasts[this.nextBlast];
+    this.nextBlast = (this.nextBlast + 1) % this.blasts.length;
+    Object.assign(blast, { age: 0, size: cell === undefined ? BOMB.radius : CELL.radius });
+    blast.group.position.copy(spot);
+    this.scene.worldSparks.emit(spot, 60, 0xff8a3d, 4.2);
+    this.scene.worldSparks.emit(spot, 34, 0xffe2b0, 2.6);
+    const far = Math.hypot(spot.x - this.x, spot.y - this.y, spot.z - this.z);
+    this.shake = Math.max(this.shake, Math.max(0, 1 - far / 16));
+    this.events.blast(Math.max(0.08, 1 - far / 45), far);
+  }
+
+  toss() {
+    this.aiming = false;
+    this.dots.forEach((dot) => { dot.visible = false; });
+    if (!this.alive || this.phase !== 'live') return null;
+    return { y: this.yaw, p: this.pitch };
+  }
+
+  moveBombs(dt, now) {
+    for (const bomb of this.bombs.values()) {
+      bomb.age += dt;
+      rollBomb(this.map, bomb, dt);
+      bomb.mesh.position.set(bomb.x, bomb.y, bomb.z);
+      bomb.mesh.rotation.x += dt * 9;
+      bomb.shine.material.opacity = 0.5 + 0.5 * Math.sin(bomb.age * (8 + bomb.age * 14));
+      this.scene.worldSparks.emit(bomb.mesh.position, 1, bomb.color, 0.15);
+      if (bomb.age > 4) this.explode({ id: [...this.bombs].find(([, b]) => b === bomb)[0], at: null });
+    }
+    for (const blast of this.blasts) {
+      blast.age = Math.min(1, blast.age + dt / 0.55);
+      blast.group.visible = blast.age < 1;
+      if (blast.age >= 1) continue;
+      const out = 1 - (1 - blast.age) ** 3;
+      blast.ball.scale.setScalar(0.3 + out * blast.size * 0.72);
+      blast.ball.material.opacity = 0.8 * (1 - blast.age) ** 1.3;
+      blast.core.scale.setScalar(0.25 + out * blast.size * 0.46);
+      blast.core.material.opacity = Math.max(0, 1 - blast.age * 1.6);
+      blast.wave.scale.set(out * blast.size, out * blast.size, 1);
+      blast.wave.material.opacity = 0.9 * (1 - blast.age);
+      blast.flash.scale.setScalar(blast.size * 2.4 * (1 - blast.age * 0.5));
+      blast.flash.material.opacity = Math.max(0, 1 - blast.age * 2.4);
+    }
+    this.built.cells.forEach((cell, i) => {
+      cell.rotation.y += dt * 1.2;
+      cell.position.y = this.map.cells[i].y + 0.9 + Math.sin(now / 420 + i) * 0.06;
+      cell.children[2].scale.setScalar(1 + Math.sin(now / 160 + i) * 0.14);
+    });
+    if (!this.aiming) return;
+    const path = throwBomb([this.x, this.y + EYE, this.z], this.yaw, this.pitch);
+    for (const dot of this.dots) {
+      rollBomb(this.map, path, 0.072);
+      dot.position.set(path.x, path.y, path.z);
+      dot.visible = this.alive && Math.hypot(path.x - this.x, path.z - this.z) > 1.8;
     }
   }
 
@@ -535,7 +671,10 @@ export class WorldGame {
     const heading = this.yaw - a;
     const step = push > 0.12 ? this.speed * dt : 0;
     const falling = this.vy;
-    const flew = glide(this.map, this, -Math.sin(heading) * step, -Math.cos(heading) * step, dt);
+    const flew = glide(this.map, this, -Math.sin(heading) * step + this.push.x * dt, -Math.cos(heading) * step + this.push.z * dt, dt);
+    const fade = Math.exp(-dt * (this.grounded ? 9 : 1.4));
+    this.push.x *= fade;
+    this.push.z *= fade;
     if (flew) this.events.launched();
     else if (this.grounded && falling < -7) this.events.landed();
     if (this.grounded) this.bob += step;
@@ -552,7 +691,10 @@ export class WorldGame {
     this.low = (this.low ?? 0) + ((this.dead ? 1 : 0) - (this.low ?? 0)) * Math.min(1, dt * 5);
     this.eye += (this.y - this.eye) * (this.grounded ? Math.min(1, dt * 16) : 1);
     camera.position.set(this.x, this.eye + EYE + Math.sin(this.bob * 3.4) * 0.03 - this.low * 1.05, this.z);
-    camera.rotation.set(this.pitch, this.yaw, this.low * 0.5, 'YXZ');
+    this.shake = Math.max(0, this.shake - dt * 2.4);
+    const jolt = this.shake ** 2 * 0.05;
+    camera.rotation.set(this.pitch + Math.sin(now / 23) * jolt, this.yaw + Math.sin(now / 31) * jolt, this.low * 0.5 + Math.sin(now / 27) * jolt, 'YXZ');
+    this.moveBombs(dt, now);
     this.seen = this.spots(now);
     for (const spot of this.seen) this.pose(spot, now, dt);
     for (const beam of this.beams) {
@@ -629,7 +771,7 @@ export class WorldGame {
       ctx.fillRect(b.x - b.w / 2, b.z - b.d / 2, b.w, b.d);
     }
     ctx.globalAlpha = 1;
-    for (const [list, color, wide] of [[this.map.pads, '#ffb02e', 1], [this.map.warps, '#7fd4ff', 1.4]]) {
+    for (const [list, color, wide] of [[this.map.pads, '#ffb02e', 1], [this.map.warps, '#7fd4ff', 1.4], [this.map.cells.filter((_, i) => this.built.cells[i].visible), '#ff5a1f', 0.8]]) {
       ctx.fillStyle = color;
       for (const p of list) {
         ctx.beginPath();

@@ -282,6 +282,10 @@ function openArena() {
       play('launch');
       buzz(30);
     },
+    blast: (loud, far) => {
+      play('blast', loud);
+      if (far < 9) buzz(90);
+    },
     warped: () => {
       play('warp');
       buzz(50);
@@ -300,9 +304,10 @@ function openArena() {
       play('over', mine ? 1 : 0.4);
       if (mine) me.overUntil = performance.now() + OVER_MS;
     },
-    tagged: ({ by, who }, w) => {
-      feed(`${w.name(by)} tagged ${w.name(who)}`, by === w.you || who === w.you);
-      if (by === w.you) {
+    tagged: ({ by, who, w: gun }, w) => {
+      const self = by === who;
+      feed(self ? `${w.name(by)} got caught in their own blast` : `${w.name(by)} ${w === world && gun === 'bomb' ? 'blew up' : 'tagged'} ${w.name(who)}`, by === w.you || who === w.you);
+      if (by === w.you && !self) {
         play('boom');
         play('win', 0.6);
         buzz(50);
@@ -312,7 +317,7 @@ function openArena() {
         release();
         me.overUntil = me.chillUntil = 0;
         play('lose');
-        if (w.phase === 'live') banner('Tagged out', `${w.name(by)} got you. Back in 3 seconds.`);
+        if (w.phase === 'live') banner('Tagged out', self ? 'That was your own bomb. Back in 3 seconds.' : `${w.name(by)} got you. Back in 3 seconds.`);
       }
     },
     won: ({ by, next }, w) => {
@@ -927,6 +932,8 @@ function drawHud(now) {
   if (mode === 'world') {
     angle = world?.hurtAngle(now) ?? null;
     if (world) world.drawRadar($('radar'));
+    $('bomb').lastElementChild.textContent = me.bombs ?? 0;
+    $('bomb').classList.toggle('out', !(me.bombs > 0));
   } else if (mode === 'solo') {
     const total = solo?.drones.reduce((s, d) => s + d.max, 0) || 0;
     $('foeHp').style.transform = `scaleX(${total ? solo.drones.reduce((s, d) => s + d.hp, 0) / total : 0})`;
@@ -1077,6 +1084,34 @@ press('clock', () => {
 });
 press('zoom', () => setZoom(vision.zoom === 1 ? 2 : 1));
 press('jump', () => world?.jump());
+const throwNow = () => {
+  if (!world?.aiming) return;
+  const path = world.toss();
+  $('bomb').classList.remove('held');
+  if (!path || !live() || !(me.bombs > 0)) return;
+  net.send({ t: 'throw', ...path });
+  me.bombs -= 1;
+  play('throw');
+  buzz(25);
+};
+const readyBomb = () => {
+  if (!world || !live()) return;
+  if (!(me.bombs > 0)) {
+    play('empty');
+    return;
+  }
+  world.aiming = true;
+  $('bomb').classList.add('held');
+};
+press('bomb', (event) => {
+  $('bomb').setPointerCapture(event.pointerId);
+  readyBomb();
+});
+$('bomb').addEventListener('pointerup', throwNow);
+$('bomb').addEventListener('pointercancel', () => {
+  world?.toss();
+  $('bomb').classList.remove('held');
+});
 press('motion', () => {
   if (!world) return;
   world.motion = !world.motion;
@@ -1111,7 +1146,7 @@ $('stick').addEventListener('pointermove', (event) => { if (world && event.point
   $('knob').style.transform = '';
 }));
 $('hud').addEventListener('pointerdown', (event) => {
-  if (!world || event.target.closest('#stick') || (event.target.closest('button') && event.target.closest('button').id !== 'fire')) return;
+  if (!world || event.target.closest('#stick') || (event.target.closest('button') && !['fire', 'bomb'].includes(event.target.closest('button').id))) return;
   looking = { id: event.pointerId, x: event.clientX, y: event.clientY };
 });
 window.addEventListener('pointermove', (event) => {
@@ -1130,6 +1165,7 @@ window.addEventListener('keydown', (event) => {
     event.preventDefault();
     world.jump();
   }
+  if (event.code === 'KeyG') readyBomb();
   if (event.code === 'KeyF') {
     me.held = true;
     fire();
@@ -1138,6 +1174,7 @@ window.addEventListener('keydown', (event) => {
 });
 window.addEventListener('keyup', (event) => {
   world?.keys.delete(event.code);
+  if (event.code === 'KeyG') throwNow();
   if (event.code === 'KeyF') release();
 });
 window.addEventListener('blur', () => world?.keys.clear());

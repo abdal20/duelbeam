@@ -34,7 +34,7 @@ const glowMap = (() => {
   return new THREE.CanvasTexture(canvas);
 })();
 
-function halo(color, size, opacity = 0.8) {
+export function halo(color, size, opacity = 0.8) {
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
     map: glowMap, color, opacity, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
   }));
