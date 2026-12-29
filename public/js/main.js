@@ -1,6 +1,6 @@
 import {
   WEAPONS, FINISHES, MAX_HP, SHIELD_HP, WINS_NEEDED, LOADOUT_SIZE, OVER_MS, CHILL_MS, CHILL_SLOW,
-  damageFor, fullAmmo, cleanLoadout, cleanFinish,
+  damageFor, fullAmmo, cleanLoadout, cleanFinish, cleanOutfit, OUTFITS, PACKS, EARN,
 } from './rules.js';
 import qrcode from '/vendor/qr/qrcode.mjs';
 import { drawArmor } from './armor.js';
@@ -14,6 +14,8 @@ import { NativeVision } from './native-vision.js';
 import { Scene } from './scene.js';
 import { Solo } from './solo.js';
 import { WorldGame } from './world.js';
+import { Wallet } from './wallet.js';
+import { Wardrobe } from './wardrobe.js';
 
 const $ = (id) => document.getElementById(id);
 const css = (n) => `#${n.toString(16).padStart(6, '0')}`;
@@ -59,8 +61,19 @@ let trackerFailed = false;
 let armoryFrom = 'home';
 let viewed = 'pulse';
 let shelf = 'classic';
-let loadout = cleanLoadout((store.get('loadout') ?? 'carbine,pump,pulse').split(','));
-let finish = cleanFinish(store.get('finish'));
+let tab = 'weapons';
+let sure = null;
+let trial = null;
+const wallet = new Wallet(onWallet);
+const wardrobe = new Wardrobe(scene);
+let loadout;
+let finish;
+let outfit;
+let viewedSkin;
+let viewedOutfit;
+wearOwned();
+viewedSkin = finish;
+viewedOutfit = outfit;
 const me = {};
 resetMe();
 
@@ -78,7 +91,7 @@ function note(id, text, bad = false) {
 function show(screenName) {
   document.body.dataset.mode = mode ?? '';
   document.body.dataset.screen = screenName;
-  scene.mode = { home: 'home', armory: 'armory', play: 'play' }[screenName] ?? 'off';
+  scene.mode = { home: 'home', shop: 'home', armory: 'armory', play: 'play' }[screenName] ?? 'off';
   if (screenName !== 'play') release();
 }
 
@@ -152,6 +165,9 @@ function goHome(message = '', bad = false) {
   wakeLock = null;
   setZoom(1);
   me.overUntil = me.chillUntil = 0;
+  trial = null;
+  wearOwned();
+  scene.setFinish(finish);
   setWeapon(loadout[0]);
   banner('');
   note('homeNote', message, bad);
@@ -186,7 +202,7 @@ async function enterDuel(first) {
   mode = 'duel';
   loadTracker();
   note('homeNote', 'Connecting…');
-  net.open({ ...first, name });
+  net.open({ ...first, name, wallet: wallet.key ?? undefined });
 }
 
 function leaveWorld() {
@@ -224,7 +240,9 @@ async function enterWorld(first) {
   show('home');
   note('homeNote', 'Opening the world. This can take a minute if the server was asleep…');
   keepAwake();
-  net.open({ t: 'world', ...first, name, loadout, finish });
+  if (!wallet.ready) await Promise.race([wallet.open().catch(() => {}), new Promise((done) => setTimeout(done, 70000))]);
+  if (mode !== 'world') return undefined;
+  net.open({ t: 'world', ...first, name, loadout, finish, outfit, wallet: wallet.key ?? undefined });
   return undefined;
 }
 
@@ -351,7 +369,7 @@ function beginSolo() {
   resetMe();
   me.charge = 0;
   streak = 0;
-  setWeapon(loadout[0]);
+  setWeapon(kit()[0]);
   show('play');
   solo = null;
   $('myName').textContent = 'You';
@@ -418,6 +436,7 @@ function onDown(retrying) {
 
 function onMessage(msg) {
   if (msg.t === 'error') return goHome(msg.error, true);
+  if (msg.t === 'coins') return coinsEarned(msg);
   if (msg.t === 'expired') return goHome('That game has ended.');
   if (msg.t === 'joined' && msg.kind === 'world') {
     mode = 'world';
@@ -664,71 +683,187 @@ function drawQr(code) {
   for (let y = 0; y < count; y += 1) for (let x = 0; x < count; x += 1) if (qr.isDark(y, x)) ctx.fillRect(x + 2, y + 2, 1, 1);
 }
 
+function wearOwned() {
+  loadout = cleanLoadout((store.get('loadout') ?? 'carbine,pump,pulse').split(','), wallet.owned);
+  finish = cleanFinish(store.get('finish'), wallet.owned);
+  outfit = cleanOutfit(store.get('outfit'), wallet.owned);
+}
+
+function onWallet(ownedChanged) {
+  $('purse').lastElementChild.textContent = wallet.ready ? wallet.coins : 'Shop';
+  $('purse').classList.toggle('gift', wallet.ready && wallet.bonusReady);
+  const screen = document.body.dataset.screen;
+  if (ownedChanged && ['home', 'armory', 'shop', 'worlds'].includes(screen)) {
+    wearOwned();
+    if (screen === 'home') {
+      scene.setFinish(finish);
+      setWeapon(loadout[0]);
+    }
+  }
+  if (screen === 'armory') renderArmory();
+  if (screen === 'shop') renderShop();
+}
+
 function openArmory() {
   armoryFrom = document.body.dataset.screen;
   viewed = loadout[0];
   shelf = shelfOf(viewed);
+  tab = 'weapons';
+  viewedSkin = finish;
+  viewedOutfit = outfit;
   show('armory');
+  note('armoryNote', '');
   renderArmory();
 }
 
-const shelfOf = (id) => (WEAPONS[id].classic ? 'classic' : WEAPONS[id].fun ? 'fun' : 'exotic');
+function closeArmory() {
+  wardrobe.hide();
+  sure = null;
+  scene.setFinish(finish);
+}
+
+const shelfOf = (id) => ['classic', 'epic', 'fun'].find((kind) => WEAPONS[id][kind]) ?? 'exotic';
+const PICKS = {
+  weapons: () => ({ kind: 'weapon', id: viewed, name: WEAPONS[viewed].name, blurb: WEAPONS[viewed].blurb }),
+  skins: () => ({ kind: 'skin', id: viewedSkin, name: FINISHES[viewedSkin].name, blurb: 'Goes on your blasters and robot armor. Fun and epic ones keep their own colors.' }),
+  players: () => ({ kind: 'outfit', id: viewedOutfit, name: OUTFITS[viewedOutfit].name, blurb: `${OUTFITS[viewedOutfit].blurb} You wear it in the World.` }),
+};
+
+function tagPrice(button, kind, id) {
+  const price = wallet.price(kind, id);
+  if (price) button.dataset.price = price;
+  else button.removeAttribute('data-price');
+}
+
 function renderArmory() {
-  const weapon = WEAPONS[viewed];
-  const shots = weapon.burst ?? 1;
-  const stats = {
-    Damage: (weapon.damage * shots) / 60,
-    'Fire rate': Math.min(1, 95 / weapon.interval + 0.08),
-    Range: weapon.range,
-    Ammo: Math.min(1, weapon.mag / shots / 30 + 0.05),
-  };
-  if (scene.weapon !== viewed) setWeapon(viewed);
-  $('armory').style.setProperty('--gun', css(weapon.color));
-  $('gunName').textContent = weapon.name;
-  $('gunName').style.color = css(weapon.color);
-  $('gunBlurb').textContent = weapon.blurb;
-  if (!$('stats').children.length) {
-    for (const name of Object.keys(stats)) {
-      const bar = document.createElement('dd');
-      bar.append(document.createElement('i'));
-      $('stats').append(Object.assign(document.createElement('dt'), { textContent: name }), bar);
-    }
-  }
-  Object.values(stats).forEach((value, i) => { $('stats').querySelectorAll('i')[i].style.transform = `scaleX(${Math.min(1, value)})`; });
-  $('stats').querySelectorAll('dd').forEach((bar, i) => bar.setAttribute('aria-label', `${Math.round(Math.min(1, Object.values(stats)[i]) * 100)}%`));
-  const skins = shelf === 'skins';
-  $('armory').classList.toggle('skins', skins);
-  $('guns').classList.toggle('many', shelf === 'exotic');
-  $('guns').classList.toggle('few', shelf === 'fun');
+  const pick = PICKS[tab]();
+  const price = wallet.price(pick.kind, pick.id);
+  $('armory').dataset.tab = tab;
+  for (const button of $('tabs').children) button.setAttribute('aria-pressed', button.dataset.tab === tab);
   for (const button of $('kinds').children) button.setAttribute('aria-pressed', button.dataset.kind === shelf);
-  for (const button of $('guns').children) {
-    button.hidden = shelfOf(button.dataset.id) !== shelf;
-    const slot = loadout.indexOf(button.dataset.id);
-    button.setAttribute('aria-pressed', button.dataset.id === viewed);
-    if (slot < 0) button.removeAttribute('data-slot');
-    else button.dataset.slot = slot + 1;
-  }
-  if (skins) {
-    $('gunName').textContent = FINISHES[finish].name;
-    $('gunName').style.color = '';
-    $('gunBlurb').textContent = 'Goes on your blasters and robot armor. Fun ones keep their own colors.';
+  $('gunName').textContent = pick.name;
+  $('gunBlurb').textContent = pick.blurb;
+  $('gunName').style.color = tab === 'weapons' ? css(WEAPONS[viewed].color) : '';
+  if (scene.weapon !== viewed) setWeapon(viewed);
+  scene.setFinish(viewedSkin);
+  if (tab === 'players') wardrobe.show(viewedSkin, viewedOutfit, viewed);
+  else wardrobe.hide();
+
+  if (tab === 'weapons') {
+    const weapon = WEAPONS[viewed];
+    const shots = weapon.burst ?? 1;
+    const stats = {
+      Damage: (weapon.damage * shots) / 60,
+      'Fire rate': Math.min(1, 95 / weapon.interval + 0.08),
+      Range: weapon.range,
+      Ammo: Math.min(1, weapon.mag / shots / 30 + 0.05),
+    };
+    $('armory').style.setProperty('--gun', css(weapon.color));
+    if (!$('stats').children.length) {
+      for (const name of Object.keys(stats)) {
+        const bar = document.createElement('dd');
+        bar.append(document.createElement('i'));
+        $('stats').append(Object.assign(document.createElement('dt'), { textContent: name }), bar);
+      }
+    }
+    const bars = $('stats').querySelectorAll('dd');
+    Object.values(stats).forEach((value, i) => {
+      bars[i].firstChild.style.transform = `scaleX(${Math.min(1, value)})`;
+      bars[i].setAttribute('aria-label', `${Math.round(Math.min(1, value) * 100)}%`);
+    });
+    $('guns').classList.toggle('few', shelf === 'fun');
+    for (const button of $('guns').children) {
+      const { id } = button.dataset;
+      button.hidden = shelfOf(id) !== shelf;
+      const slot = loadout.indexOf(id);
+      button.setAttribute('aria-pressed', id === viewed);
+      if (slot < 0) button.removeAttribute('data-slot');
+      else button.dataset.slot = slot + 1;
+      tagPrice(button, 'weapon', id);
+    }
+  } else if (tab === 'skins') {
     const samples = scene.swatches();
     for (const button of $('finishes').children) {
-      button.setAttribute('aria-pressed', button.dataset.id === finish);
-      if (!button.firstChild) button.append(samples[button.dataset.id]);
+      const { id } = button.dataset;
+      button.setAttribute('aria-pressed', id === viewedSkin);
+      if (!button.firstChild) button.append(samples[id]);
+      tagPrice(button, 'skin', id);
+    }
+  } else {
+    for (const button of $('outfits').children) {
+      button.setAttribute('aria-pressed', button.dataset.id === viewedOutfit);
+      tagPrice(button, 'outfit', button.dataset.id);
     }
   }
-  const slot = loadout.indexOf(viewed);
-  $('equip').disabled = slot >= 0;
-  $('equip').textContent = slot >= 0 ? `In slot ${slot + 1}` : `Swap in for ${WEAPONS[loadout[0]].name}`;
+
+  const main = $('equip');
+  const wearing = tab === 'weapons' ? loadout.indexOf(viewed) >= 0 : tab === 'skins' ? finish === viewedSkin : outfit === viewedOutfit;
+  const short = price - (wallet.coins ?? 0);
+  main.classList.toggle('buy', price > 0);
+  main.disabled = wearing || (price > 0 && short > 0 && armoryFrom !== 'home') || (price > 0 && !wallet.ready);
+  if (price > 0) main.textContent = !wallet.ready ? `${price} coins` : short > 0 ? (armoryFrom === 'home' ? 'Get more coins' : `You need ${short} more coins`) : sure === `${pick.kind}:${pick.id}` ? `Tap again to pay ${price}` : `Buy for ${price}`;
+  else if (tab === 'weapons') main.textContent = wearing ? `In slot ${loadout.indexOf(viewed) + 1}` : `Swap in for ${WEAPONS[loadout[0]].name}`;
+  else main.textContent = wearing ? 'Wearing it' : 'Wear it';
+  $('tryIt').hidden = !(tab === 'weapons' && price > 0 && armoryFrom === 'home');
+  $('armoryCoins').hidden = !wallet.ready;
+  $('armoryCoins').lastElementChild.textContent = wallet.coins ?? '';
+}
+
+function wearPick() {
+  if (tab === 'weapons') {
+    loadout = [...loadout.slice(1), viewed].slice(-LOADOUT_SIZE);
+    store.set('loadout', loadout.join(','));
+  } else if (tab === 'skins') {
+    finish = viewedSkin;
+    store.set('finish', finish);
+  } else {
+    outfit = viewedOutfit;
+    store.set('outfit', outfit);
+  }
+  play('reload');
+}
+
+async function useMain() {
+  const { kind, id } = PICKS[tab]();
+  const price = wallet.price(kind, id);
+  if (!price) {
+    wearPick();
+    return renderArmory();
+  }
+  if (price > wallet.coins) return openShop();
+  if (sure !== `${kind}:${id}`) {
+    sure = `${kind}:${id}`;
+    return renderArmory();
+  }
+  sure = null;
+  $('equip').disabled = true;
+  try {
+    await wallet.call('buy', { kind, id });
+    play('coin');
+    note('armoryNote', 'It’s yours.');
+    wearPick();
+    renderArmory();
+  } catch (error) {
+    note('armoryNote', error.message, true);
+    renderArmory();
+  }
+  return undefined;
 }
 
 function buildArmory() {
+  const view = (change) => () => {
+    unlockAudio();
+    sure = null;
+    note('armoryNote', '');
+    change();
+    play('swap');
+    renderArmory();
+  };
   for (const [id, weapon] of Object.entries(WEAPONS)) {
     const button = Object.assign(document.createElement('button'), { type: 'button', textContent: weapon.name });
     button.dataset.id = id;
     button.style.setProperty('--gun', css(weapon.color));
-    button.onclick = () => { unlockAudio(); viewed = id; play('swap'); renderArmory(); };
+    button.onclick = view(() => { viewed = id; });
     $('guns').append(button);
   }
   for (const [id, look] of Object.entries(FINISHES)) {
@@ -736,35 +871,145 @@ function buildArmory() {
     button.type = 'button';
     button.dataset.id = id;
     button.setAttribute('aria-label', look.name);
-    button.onclick = () => {
-      finish = id;
-      store.set('finish', id);
-      scene.setFinish(id);
-      play('swap');
-      renderArmory();
-    };
+    button.onclick = view(() => { viewedSkin = id; });
     $('finishes').append(button);
   }
-  for (const button of $('kinds').children) {
-    button.onclick = () => {
-      shelf = button.dataset.kind;
-      if (shelf !== 'skins') viewed = Object.keys(WEAPONS).find((id) => shelfOf(id) === shelf);
-      play('swap');
-      renderArmory();
-    };
+  for (const [id, look] of Object.entries(OUTFITS)) {
+    const button = Object.assign(document.createElement('button'), { type: 'button', textContent: look.name });
+    button.dataset.id = id;
+    button.onclick = view(() => { viewedOutfit = id; });
+    $('outfits').append(button);
   }
-  $('equip').onclick = () => {
-    loadout = [...loadout.slice(1), viewed].slice(-LOADOUT_SIZE);
-    store.set('loadout', loadout.join(','));
-    play('reload');
-    renderArmory();
+  for (const button of $('tabs').children) button.onclick = view(() => { tab = button.dataset.tab; });
+  for (const button of $('kinds').children) {
+    button.onclick = view(() => {
+      shelf = button.dataset.kind;
+      viewed = Object.keys(WEAPONS).find((id) => shelfOf(id) === shelf);
+    });
+  }
+  $('equip').onclick = useMain;
+  $('tryIt').onclick = () => {
+    trial = viewed;
+    closeArmory();
+    show('home');
+    afterRules(startSolo);
   };
   $('armoryClose').onclick = () => {
     if (document.body.dataset.screen !== 'armory') return;
+    closeArmory();
     show(armoryFrom);
     if (armoryFrom === 'home') setWeapon(loadout[0]);
   };
   ['armoryOpen', 'lobbyArmory', 'endArmory'].forEach((id) => { $(id).onclick = openArmory; });
+}
+
+const kit = () => (trial ? [trial, ...loadout.filter((id) => id !== trial)].slice(0, LOADOUT_SIZE) : loadout);
+
+function renderShop() {
+  $('balance').lastElementChild.textContent = wallet.ready ? wallet.coins : '…';
+  const next = EARN.daily[Math.min(wallet.streak, EARN.daily.length - 1)];
+  $('bonus').disabled = !wallet.ready || !wallet.bonusReady;
+  $('bonus').textContent = !wallet.ready ? 'Daily bonus' : wallet.bonusReady ? `Collect ${next} coins` : `Tomorrow: ${next} coins`;
+  $('streak').textContent = wallet.streak > 1 ? `${wallet.streak} days in a row. The bonus grows for a week.` : 'Come back every day and the bonus grows.';
+  $('buying').hidden = !wallet.selling;
+  $('notSelling').hidden = !wallet.ready || wallet.selling;
+  $('testNote').hidden = !(wallet.ready && wallet.selling && wallet.test);
+  $('savedNote').hidden = !wallet.ready || wallet.saved;
+  for (const button of $('packs').children) button.disabled = !$('adult').checked;
+  $('walletCode').textContent = wallet.key ?? '';
+}
+
+function openShop(message = '', bad = false) {
+  closeArmory();
+  viewed = loadout[0];
+  setWeapon(viewed);
+  show('shop');
+  $('adult').checked = false;
+  note('shopNote', message, bad);
+  renderShop();
+  if (!wallet.ready) {
+    if (!message) note('shopNote', 'Opening your wallet. This can take a minute if the server was asleep…');
+    wallet.open().then(() => { if (!message) note('shopNote', ''); }).catch((error) => note('shopNote', error.message, true));
+  }
+}
+
+function buildShop() {
+  for (const [id, pack] of Object.entries(PACKS)) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    const extra = Math.round((pack.coins / pack.cents / (PACKS.small.coins / PACKS.small.cents) - 1) * 100);
+    button.append(Object.assign(document.createElement('b'), { textContent: pack.coins }), Object.assign(document.createElement('span'), { textContent: extra > 0 ? `${extra}% more per dollar` : pack.name }), Object.assign(document.createElement('strong'), { textContent: `$${(pack.cents / 100).toFixed(2)}` }));
+    button.onclick = async () => {
+      note('shopNote', 'Opening the payment page…');
+      try {
+        await wallet.checkout(id);
+      } catch (error) {
+        note('shopNote', error.message, true);
+      }
+    };
+    $('packs').append(button);
+  }
+  $('adult').onchange = renderShop;
+  $('purse').onclick = () => { unlockAudio(); openShop(); };
+  $('shopClose').onclick = () => show('home');
+  $('shopArmory').onclick = () => { show('home'); openArmory(); };
+  $('bonus').onclick = async () => {
+    $('bonus').disabled = true;
+    try {
+      const { added } = await wallet.call('bonus');
+      if (added) play('coin');
+      note('shopNote', added ? `${added} coins added.` : 'You already collected today’s bonus.');
+    } catch (error) {
+      note('shopNote', error.message, true);
+      renderShop();
+    }
+  };
+  $('copyCode').onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(wallet.key);
+      note('shopNote', 'Code copied. Keep it somewhere safe and private.');
+    } catch {
+      note('shopNote', 'Copying didn’t work. Write the code down instead.', true);
+    }
+  };
+  $('useCode').onsubmit = async (event) => {
+    event.preventDefault();
+    document.activeElement?.blur();
+    try {
+      await wallet.call('recover', { key: $('oldCode').value });
+      $('oldCode').value = '';
+      note('shopNote', 'Your wallet is back.');
+    } catch (error) {
+      note('shopNote', error.message, true);
+    }
+  };
+}
+
+async function finishPayment(paid) {
+  history.replaceState(null, '', location.pathname);
+  openShop(paid === 'no' ? 'The payment was canceled. Nothing was charged.' : 'Checking your payment…');
+  try {
+    await wallet.open();
+    if (paid === 'no') return;
+    const result = await wallet.settle(paid);
+    if (result.paid) play('coin');
+    note('shopNote', result.paid ? `Thank you. You have ${wallet.coins} coins.` : 'The payment isn’t finished yet. Your coins arrive as soon as it is.', !result.paid);
+  } catch (error) {
+    note('shopNote', `${error.message} If you paid, your coins are safe and will show up here.`, true);
+  }
+}
+
+function coinsEarned(msg) {
+  wallet.take({ coins: msg.coins });
+  if (msg.add) {
+    if (msg.why) play('coin', 0.7);
+    if (mode === 'world') feed(`+${msg.add} coins${msg.why ? ` · ${msg.why}` : ''}`, true);
+    else if (document.body.dataset.screen === 'end') $('endText').textContent += ` +${msg.add} coins.`;
+  }
+  if (msg.full && !coinsEarned.told) {
+    coinsEarned.told = true;
+    if (mode === 'world') feed('That’s all the coins you can win today');
+  }
 }
 
 function useOver() {
@@ -1027,6 +1272,7 @@ function frame(now) {
   if (mode === 'duel') vision.sample(now);
   vision.learning = mode === 'duel' && duel?.phase === 'live';
   if (debug) drawDebug();
+  wardrobe.update(now, dt);
   scene.render(now / 1000, dt, scene.mode === 'play' && now < (me.readyAt[scene.weapon] ?? 0), now < me.overUntil);
   drawBody(now);
   drawHud(now);
@@ -1108,7 +1354,7 @@ press('fire', (event) => {
   fire();
 });
 ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((type) => $('fire').addEventListener(type, release));
-press('swap', () => { setWeapon(loadout[(loadout.indexOf(scene.weapon) + 1) % loadout.length]); play('swap'); });
+press('swap', () => { setWeapon(kit()[(kit().indexOf(scene.weapon) + 1) % LOADOUT_SIZE]); play('swap'); });
 press('reload', () => reload());
 press('shield', useShield);
 press('flash', useFlash);
@@ -1299,9 +1545,13 @@ if (room && /^[a-z]{4}$/i.test(room)) {
   }
 }
 buildArmory();
+buildShop();
 scene.setFinish(finish);
 setWeapon(loadout[0]);
 resize();
 show('home');
 requestAnimationFrame(frame);
 setTimeout(() => vision.loadTracker().catch(() => {}), 1200);
+const paid = new URLSearchParams(location.search).get('paid');
+if (paid) finishPayment(paid);
+else if (server) wallet.open().then(() => wallet.settle()).catch(() => {});

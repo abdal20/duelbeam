@@ -16,7 +16,8 @@
 - 2.5.2 No downloaded code: the game and the AI files are inside the app.
 - 4.2 More than a website: it uses the camera, motion and haptics, and drones work with no internet.
 - 1.2 Other people's content: strangers in the online world only see made-up names, and there is no chat. Typed names appear only to people who have the code.
-- 5.1 Privacy: no accounts, ads or tracking. Video stays on the phone. The privacy policy is linked on the start screen.
+- 3.1.1 Buying things: coins are only sold on the website. The app doesn't sell them or link to the website, and everything can be won by playing. To sell coins in the app, add Apple's In-App Purchase. Apple may also ask about coins that were bought on the website and moved into the app with a wallet code, so add In-App Purchase before you promote that.
+- 5.1 Privacy: no sign-up, ads or tracking. Video stays on the phone. The privacy policy is linked on the start screen.
 
 Apple makes the final decision, so this lowers the risk but is not a promise.
 
@@ -26,7 +27,7 @@ Apple makes the final decision, so this lowers the risk but is not a promise.
 - Kids Category: no
 - Say yes if Apple asks whether players can meet other people online.
 - Age rating: answer Apple's questions honestly. Say yes to frequent cartoon or fantasy violence, and no to realistic violence.
-- App privacy: read Apple's definition of collected data. The server keeps player names only while a duel is open. If your host keeps logs with IP addresses, check whether you need to declare them.
+- App privacy: read Apple's definition of collected data. The server keeps player names only while a duel is open. It also keeps a wallet for each player with coins, unlocked items and purchases, so declare purchase history and a user ID if Apple's definition covers it. If your host keeps logs with IP addresses, check whether you need to declare them.
 
 ## Note for the reviewer
 

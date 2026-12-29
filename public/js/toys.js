@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 export const TOY_STRIPES = { scout: [-0.06, 0.26, 0.09, 0.076], wrangler: [0, 0, 0, 0], stomper: [-0.12, 0.22, 0.1, 0.092], whirl: [-0.2, 0.06, 0.1, 0.132] };
 
-export function toyBuilders({ plate, tube, hoop, orb, box, rail, ribs, guard, rifleGrip, both, grouped, flashHider, shell, trim, black, rubber, steel, brass, glass, hole, wood, candy, light, detail }) {
+export function toyBuilders({ plate, tube, hoop, orb, box, rail, ribs, guard, rifleGrip, both, grouped, flashHider, shell, trim, black, rubber, steel, brass, glass, hole, wood, candy, coat, light, detail }) {
   const ball = (r, material, x, y, forward, sx = 1, sy = 1, sz = 1) => {
     const mesh = new THREE.Mesh(new THREE.SphereGeometry(r, detail(28), detail(20)), material);
     mesh.position.set(x, y, -forward);
@@ -128,6 +128,96 @@ export function toyBuilders({ plate, tube, hoop, orb, box, rail, ribs, guard, ri
         });
         rings.position.y = 0.11;
         return rings;
+      })(),
+    }),
+    inferno: (e) => {
+      const scale = coat({ shell: 0xa8201c, kind: 'scales', b: 0x3a0806, c: 0xff6a2a, metal: 0.35, wear: 0, bump: 0.002 });
+      const horn = candy(0xe8d9b8);
+      const jaw = (list, depth, material) => plate(list, depth, material, 0.012);
+      return {
+        muzzle: 0.7, y: 0.13,
+        parts: [
+          jaw([[-0.24, 0.02], [-0.24, 0.13], [-0.08, 0.2], [0.18, 0.21], [0.24, 0.12], [0.18, 0.02]], 0.07, scale), tube(0.075, 0.2, 0.22, 0.12, scale, { end: 0.095 }), ...[0.0, 0.08, 0.16].map((f) => hoop(0.082 + f * 0.05, 0.01, f + 0.06, 0.12, brass)),
+          jaw([[0.24, 0.12], [0.22, 0.22], [0.34, 0.27], [0.48, 0.235], [0.64, 0.2], [0.69, 0.175], [0.67, 0.15], [0.44, 0.145]], 0.13, scale), jaw([[0.24, 0.1], [0.42, 0.085], [0.62, 0.065], [0.65, 0.045], [0.58, 0.028], [0.36, 0.03], [0.24, 0.05]], 0.11, scale),
+          tube(0.045, 0.3, 0.42, 0.115, hole), ball(0.052, e, 0, 0.115, 0.36), ball(0.035, light(0xffe08a), 0, 0.115, 0.42), ...both(0.079, (x) => ball(0.024, e, x, 0.215, 0.4, 0.5, 0.8, 1.2)), ...both(0.082, (x) => ball(0.01, hole, x, 0.215, 0.412, 0.5, 1.5, 0.7)), ...both(0.04, (x) => ball(0.013, hole, x, 0.198, 0.655)),
+          ...both(0.055, (x) => [0.46, 0.52, 0.58, 0.63].map((f, i) => { const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.011, 0.042 + (i === 3 ? 0.015 : 0), detail(10)), horn); tooth.rotation.x = Math.PI; tooth.position.set(x, 0.128, -f); return tooth; })).flat(), ...both(0.046, (x) => [0.49, 0.55, 0.61].map((f) => { const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.009, 0.034, detail(10)), horn); tooth.position.set(x, 0.09, -f); return tooth; })).flat(),
+          ...both(0.06, (x) => { const curve = new THREE.CatmullRomCurve3([[0, 0.25, -0.3], [x * 0.5, 0.31, -0.2], [x, 0.33, -0.06], [x * 1.2, 0.38, 0.06]].map(([a, b, c]) => new THREE.Vector3(x + a, b, c))); return new THREE.Mesh(new THREE.TubeGeometry(curve, detail(18), 0.017, detail(10)), horn); }),
+          ...[0.02, 0.1, 0.18].map((f, i) => { const spike = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.075, 4), brass); spike.scale.x = 0.4; spike.position.set(0, 0.235 + i * 0.008, -f); return spike; }), plate([[-0.245, 0.13], [-0.265, 0.125], [-0.26, 0.02], [-0.245, 0.015]], 0.074, rubber, 0.005),
+        ],
+      };
+    },
+    starbow: (e) => {
+      const ivory = coat({ shell: 0xf1ead9, kind: 'marble', b: 0xb9a98a, c: 0xffc65a, rough: 0.2, metal: 0, wear: 0 });
+      const five = (big, small, forward) => {
+        const outline = Array.from({ length: 10 }, (_, i) => { const r = i % 2 ? small : big; return new THREE.Vector2(Math.sin(i * 0.628) * r, Math.cos(i * 0.628) * r); });
+        const star = new THREE.Mesh(new THREE.ExtrudeGeometry(new THREE.Shape(outline), { depth: 0.02, bevelSize: 0.006, bevelThickness: 0.01, bevelSegments: 2 }), e);
+        star.position.set(0, 0.135, -forward);
+        return star;
+      };
+      const limb = (side) => {
+        const curve = new THREE.CatmullRomCurve3([[0, 0.115, -0.6], [side * 0.12, 0.115, -0.63], [side * 0.24, 0.115, -0.57], [side * 0.31, 0.115, -0.44], [side * 0.335, 0.115, -0.46]].map((p) => new THREE.Vector3(...p)));
+        return new THREE.Mesh(new THREE.TubeGeometry(curve, detail(26), 0.016, detail(10)), brass);
+      };
+      const string = (side) => {
+        const line = new THREE.Mesh(new THREE.CylinderGeometry(0.0035, 0.0035, 0.39, 6), e);
+        line.position.set(side * 0.155, 0.13, -0.33);
+        line.rotation.set(0, 0, Math.PI / 2);
+        line.rotation.order = 'YXZ';
+        line.rotation.y = side * 0.72;
+        return line;
+      };
+      return {
+        muzzle: 0.86, y: 0.135,
+        parts: [
+          plate([[-0.14, 0.03], [-0.1, 0.1], [0.62, 0.105], [0.66, 0.085], [0.6, 0.055], [0.2, 0.045], [0.06, 0.02]], 0.04, ivory, 0.012), plate([[-0.12, 0.1], [-0.2, 0.05], [-0.44, 0], [-0.46, 0.13], [-0.3, 0.135]], 0.034, ivory, 0.014), plate([[-0.465, 0.135], [-0.49, 0.13], [-0.48, -0.005], [-0.455, -0.005]], 0.042, brass, 0.005),
+          box(-0.06, 0.64, 0.112, 0.12, 0.012, brass, 0.002), ...both(0.016, (x) => box(-0.04, 0.63, 0.112, 0.124, 0.006, trim, 0.001).translateX(x)), limb(-1), limb(1), string(-1), string(1), ...both(0.332, (x) => ball(0.024, e, x, 0.115, 0.455)), tube(0.03, 0.06, 0.6, 0.095, brass),
+          tube(0.007, 0.62, 0.46, 0.135, light(0xfff6d0)), five(0.05, 0.021, 0.8), ...[0.12, 0.24, 0.36].map((f, i) => { const gem = ball(0.014 - i * 0.002, e, 0.034, 0.075, f, 0.5, 1, 1); return gem; }), ...both(0.02, (x) => plate([[0.08, 0.125], [0.2, 0.125], [0.17, 0.165], [0.05, 0.16]], 0.004, e, 0.002).translateX(x)),
+        ],
+      };
+    },
+    kraken: (e) => {
+      const skin = coat({ shell: 0x167a72, kind: 'camo', b: 0x0b4a4c, c: 0x3fd0b4, rough: 0.22, metal: 0, wear: 0, bump: 0.0008 });
+      const sucker = candy(0xffc9b0);
+      const arm = (turn) => {
+        const curve = new THREE.CatmullRomCurve3([[0, 0.05, -0.12], [0, 0.09, -0.28], [0.03, 0.075, -0.44], [0.05, 0.05, -0.56], [0.01, 0.06, -0.66], [-0.03, 0.09, -0.6]].map((p) => new THREE.Vector3(...p)));
+        const steps = detail(34);
+        const geometry = new THREE.TubeGeometry(curve, steps, 0.034, 8);
+        const at = geometry.attributes.position;
+        const middle = new THREE.Vector3();
+        for (let i = 0; i < at.count; i += 1) {
+          const t = Math.floor(i / 9) / steps;
+          curve.getPointAt(Math.min(1, t), middle);
+          const s = 1.15 - t * 0.9;
+          at.setXYZ(i, middle.x + (at.getX(i) - middle.x) * s, middle.y + (at.getY(i) - middle.y) * s, middle.z + (at.getZ(i) - middle.z) * s);
+        }
+        geometry.computeVertexNormals();
+        const group = new THREE.Group();
+        group.add(new THREE.Mesh(geometry, skin), ...[0.3, 0.42, 0.54, 0.66, 0.78].map((t, i) => { const p = curve.getPointAt(t); const cup = ball(0.012 - i * 0.0014, sucker, p.x, p.y - 0.026 + i * 0.003, -p.z, 1, 0.6, 1); return cup; }));
+        group.position.y = 0.12;
+        group.rotation.z = turn;
+        return group;
+      };
+      return {
+        muzzle: 0.7, y: 0.12,
+        parts: [
+          ball(0.13, skin, 0, 0.16, -0.06, 0.88, 0.95, 1.35), ball(0.095, skin, 0, 0.13, 0.1, 1, 1, 1.1), ...[0.4, 1.97, 3.54, 5.11].map(arm), tube(0.04, 0.5, 0.38, 0.12, trim), ...[0.24, 0.36, 0.48].map((f) => hoop(0.044, 0.008, f, 0.12, brass)), tube(0.03, 0.08, 0.64, 0.12, steel), tube(0.022, 0.082, 0.642, 0.12, e),
+          ...both(0.082, (x) => ball(0.034, candy(0xfff3dc), x, 0.18, 0.1, 0.6, 1, 1)), ...both(0.1, (x) => ball(0.02, candy(0x141018), x, 0.182, 0.113, 0.4, 0.55, 1.15)), ...both(0.104, (x) => ball(0.0055, light(0xffffff), x, 0.19, 0.118)), ...[[0.05, 0.27, -0.06], [-0.04, 0.275, -0.12], [0.0, 0.285, -0.02], [0.07, 0.24, -0.14]].map(([x, y, f]) => ball(0.017, e, x, y, f, 1, 0.45, 1)),
+        ],
+      };
+    },
+    saturn: (e) => ({
+      muzzle: 0.72, y: 0.14, pace: 2, always: true,
+      parts: [
+        plate([[-0.3, 0.02], [-0.28, 0.15], [-0.1, 0.2], [0.16, 0.2], [0.24, 0.14], [0.2, 0.03], [0, 0.01], [-0.18, 0]], 0.09, shell, 0.012), plate([[-0.18, 0.07], [0.12, 0.07], [0.14, 0.155], [-0.13, 0.16]], 0.122, trim, 0.005), ...[-0.1, -0.02, 0.06].map((x) => across(0.017, 0.138, x, 0.113, e, 0.017, 20)), plate([[-0.305, 0.15], [-0.33, 0.145], [-0.325, 0.0], [-0.3, 0.0]], 0.094, rubber, 0.006),
+        ...[0, 1, 2].map((i) => { const claw = plate([[0.18, 0.07], [0.32, 0.15], [0.52, 0.155], [0.62, 0.1], [0.6, 0.085], [0.5, 0.13], [0.34, 0.125], [0.22, 0.04]], 0.024, shell, 0.007); const group = new THREE.Group(); group.add(claw); group.position.y = 0.14; group.rotation.z = i * 2.094; return group; }), tube(0.08, 0.05, 0.2, 0.14, trim, { end: 0.06 }), tube(0.05, 0.03, 0.235, 0.14, e),
+      ],
+      spinner: (() => {
+        const group = new THREE.Group();
+        const world = coat({ shell: 0xe8b878, kind: 'marble', b: 0xa8683a, c: 0xfff0d0, rough: 0.5, metal: 0, wear: 0 });
+        const belt = (r, wide, color) => { const flat = new THREE.Mesh(new THREE.TorusGeometry(r, wide, detail(8), detail(48)), candy(color)); flat.scale.z = 0.1; flat.rotation.set(1.15, 0.35, 0); flat.position.z = -0.42; return flat; };
+        group.add(ball(0.088, world, 0, 0, 0.42), belt(0.128, 0.013, 0xffe2b0), belt(0.158, 0.012, 0xd98f5a), belt(0.182, 0.006, 0xfff3dc));
+        group.position.y = 0.14;
+        return group;
       })(),
     }),
     bubbler: () => ({

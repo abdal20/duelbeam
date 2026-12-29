@@ -21,6 +21,7 @@
 <div id="blind"></div>
 
 <section id="home" class="screen">
+  <button id="purse" type="button" aria-label="Coins and shop"><i class="coin"></i><span>Shop</span></button>
   <header>
     <h1><span>Beam</span><span>Duel</span></h1>
     <p>Your phone is the blaster.<br>Your friend is the target.</p>
@@ -56,18 +57,48 @@
   </div>
 </section>
 
+<section id="shop" class="screen">
+  <div class="sheet">
+    <div class="top"><h2>Shop</h2><span id="balance" class="balance"><i class="coin"></i><b></b></span></div>
+    <p class="note" id="shopNote" role="status"></p>
+    <button class="primary" id="bonus" type="button"></button>
+    <p class="note" id="streak"></p>
+    <div id="buying" hidden>
+      <h3>Buy coins</h3>
+      <label class="tick"><input type="checkbox" id="adult">I’m 18 or older, or my parent said yes to this purchase.</label>
+      <div id="packs"></div>
+      <p class="note" id="testNote">Test mode: no real money moves.</p>
+      <p class="fine">You pay once, by card, on Stripe’s page. Coins only work in Beam Duel and can’t be turned back into money. <a href="/privacy.html#coins">Refunds and privacy</a></p>
+    </div>
+    <p class="fine" id="notSelling" hidden>Coins aren’t for sale here yet. You can win them all by playing.</p>
+    <p class="fine">Win coins in the World and in duels: 5 for tagging a player, 2 for a bot, 40 for winning a round, 30 for winning a duel. Up to 400 a day.</p>
+    <p class="note bad" id="savedNote" hidden>Test server: coins and items may disappear when it restarts.</p>
+    <details>
+      <summary>Move your coins to another phone</summary>
+      <p class="fine">This code is your wallet. Anyone who has it can spend your coins, so don’t share it.</p>
+      <div class="join"><output id="walletCode"></output><button id="copyCode" type="button">Copy</button></div>
+      <form id="useCode" class="join" autocomplete="off"><input id="oldCode" aria-label="Wallet code" placeholder="Code from your old phone" maxlength="30" autocapitalize="characters" spellcheck="false"><button type="submit">Use</button></form>
+    </details>
+    <div class="row"><button id="shopArmory" type="button">Armory</button><button id="shopClose" type="button">Back</button></div>
+  </div>
+</section>
+
 <section id="armory" class="screen">
   <div class="top">
     <h2 id="gunName"></h2>
+    <span id="armoryCoins" class="balance" hidden><i class="coin"></i><b></b></span>
     <button id="armoryClose" type="button">Done</button>
   </div>
   <div class="panel">
     <p id="gunBlurb"></p>
     <dl id="stats"></dl>
-    <div id="kinds" role="group" aria-label="Blasters and skins"><button type="button" data-kind="classic">Classic</button><button type="button" data-kind="exotic">Exotic</button><button type="button" data-kind="fun">Fun</button><button type="button" data-kind="skins">Skins</button></div>
+    <div id="tabs" class="switch" role="group" aria-label="What to change"><button type="button" data-tab="weapons">Weapons</button><button type="button" data-tab="skins">Skins</button><button type="button" data-tab="players">Players</button></div>
+    <div id="kinds" class="switch" role="group" aria-label="Type of blaster"><button type="button" data-kind="classic">Classic</button><button type="button" data-kind="exotic">Exotic</button><button type="button" data-kind="epic">Epic</button><button type="button" data-kind="fun">Fun</button></div>
     <div id="guns" role="group" aria-label="Blasters"></div>
-    <button class="primary" id="equip" type="button"></button>
     <div id="finishes" role="group" aria-label="Skins"></div>
+    <div id="outfits" role="group" aria-label="Players"></div>
+    <p class="note" id="armoryNote" role="status"></p>
+    <div class="deal"><button class="primary" id="equip" type="button"></button><button id="tryIt" type="button" hidden>Try it free</button></div>
   </div>
 </section>
 

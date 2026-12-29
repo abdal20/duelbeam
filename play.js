@@ -1,10 +1,12 @@
 import { spawn } from 'node:child_process';
 import qrcode from 'qrcode-generator';
-import { startServer } from './server.js';
+import { fromSettings, startServer } from './server.js';
+
+const settings = await fromSettings();
 
 async function open(port) {
   try {
-    return await startServer(port);
+    return await startServer(port, settings);
   } catch (error) {
     if (error.code === 'EADDRINUSE' && port < 3020) return open(port + 1);
     throw error;

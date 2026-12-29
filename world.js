@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import {
-  WEAPONS, FINISHES, MAX_HP, SHIELD_HP, OVER_MS, CHILL_MS, CHILL_SLOW, damageFor, fullAmmo, cleanLoadout, cleanFinish,
+  WEAPONS, FINISHES, MAX_HP, SHIELD_HP, OVER_MS, CHILL_MS, CHILL_SLOW, damageFor, fullAmmo, cleanLoadout, cleanFinish, cleanOutfit, OUTFITS, EARN,
 } from './public/js/rules.js';
 import {
   MAPS, EYE, SPEED, LANE_BOOST, JUMP, WORLD_GOAL, WORLD_SIZE, cleanMap, settle, glide, groundAt, padAt, laneAt, castShot, canSee, aimFrom, openPath,
@@ -12,15 +12,15 @@ const JITTER_MS = 300;
 const REWIND_MS = 450;
 const FIRST = ['Lime', 'Coral', 'Turbo', 'Cosmic', 'Pixel', 'Neon', 'Solar', 'Swift', 'Rocket', 'Mega', 'Lucky', 'Zippy'];
 const LAST = ['Fox', 'Otter', 'Comet', 'Falcon', 'Gecko', 'Panda', 'Tiger', 'Raven', 'Koala', 'Shark', 'Moose', 'Lynx'];
-const BOT_GUNS = ['pulse', 'carbine', 'trident', 'sidearm', 'scout', 'wrangler', 'quacker', 'bubbler', 'disco'];
+const BOT_GUNS = ['pulse', 'carbine', 'trident', 'sidearm', 'scout', 'wrangler', 'quacker', 'bubbler', 'disco', 'kraken', 'inferno'];
 
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
 const round = (v, n = 100) => Math.round(v * n) / n;
 const turn = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
 
 export class World {
-  constructor(code, { online = false, bots = true, map = 'arena', respawnMs = 3000, restMs = 9000, goal = WORLD_GOAL, onEmpty = () => {} } = {}) {
-    Object.assign(this, { code, online, bots, respawnMs, restMs, goal, onEmpty });
+  constructor(code, { online = false, bots = true, map = 'arena', respawnMs = 3000, restMs = 9000, goal = WORLD_GOAL, reward = () => {}, onEmpty = () => {} } = {}) {
+    Object.assign(this, { code, online, bots, respawnMs, restMs, goal, reward, onEmpty });
     this.members = [];
     this.nextId = 1;
     this.bombs = [];
@@ -54,10 +54,11 @@ export class World {
     return `Player ${this.nextId}`;
   }
 
-  add({ ws = null, name, loadout, finish, bot = false }) {
+  add({ ws = null, name, loadout, finish, outfit, purse = null, owned = [], bot = false }) {
     const member = {
       id: this.nextId, ws, bot, token: bot ? null : randomBytes(16).toString('hex'), name: this.online || bot ? this.callsign() : name,
-      loadout: bot ? [pick(BOT_GUNS)] : cleanLoadout(loadout), finish: bot ? pick(Object.keys(FINISHES)) : cleanFinish(finish),
+      loadout: bot ? [pick(BOT_GUNS)] : cleanLoadout(loadout, owned), finish: bot ? pick(Object.keys(FINISHES)) : cleanFinish(finish, owned),
+      outfit: bot ? pick(Object.keys(OUTFITS)) : cleanOutfit(outfit, owned), purse,
       tags: 0, charge: 0, seq: 0, x: 0, z: 0, y: 0, vy: 0, yaw: 0, pitch: 0, past: [],
     };
     this.nextId += 1;
@@ -127,7 +128,7 @@ export class World {
   }
 
   roster() {
-    this.tell({ t: 'roster', list: this.members.map((m) => ({ id: m.id, name: m.name, finish: m.finish, bot: m.bot, tags: m.tags })) });
+    this.tell({ t: 'roster', list: this.members.map((m) => ({ id: m.id, name: m.name, finish: m.finish, outfit: m.outfit, bot: m.bot, tags: m.tags })) });
   }
 
   spawn(member) {
@@ -261,7 +262,10 @@ export class World {
     if (target.bot && !self && Math.random() < 0.6) target.target = shooter.id;
     if (target.hp > 0) return taken;
     target.deadUntil = now + this.respawnMs;
-    if (!self) shooter.tags += 1;
+    if (!self) {
+      shooter.tags += 1;
+      this.reward(shooter, target.bot ? EARN.botTag : EARN.tag, null);
+    }
     this.tell({ t: 'tagged', by: shooter.id, who: target.id, w: id });
     this.roster();
     if (shooter.tags >= this.goal && this.phase === 'live') this.finish(shooter);
@@ -340,6 +344,7 @@ export class World {
     this.phase = 'over';
     this.bombs = [];
     this.tell({ t: 'won', by: winner.id, next: this.restMs });
+    this.people.filter((m) => m === winner || m.tags >= 3).forEach((m) => this.reward(m, m === winner ? EARN.roundWin : EARN.roundPlayed, m === winner ? 'You won the round' : 'Round finished'));
     this.restTimer = setTimeout(() => {
       this.phase = 'live';
       this.members.forEach((m) => { m.tags = 0; m.charge = 0; });

@@ -7,12 +7,19 @@ import { gather } from './public/js/people.js';
 import { Tracker, toWorld, toView } from './public/js/tracker.js';
 import { World } from './world.js';
 import { MAPS, EYE, JUMP, BOMB, settle, glide, groundAt, castShot, aimFrom, throwBomb, rollBomb, blastAt } from './public/js/world-map.js';
-import { damageFor, cleanLoadout, cleanFinish, WEAPONS, FINISHES } from './public/js/rules.js';
+import { damageFor, cleanLoadout, cleanFinish, cleanOutfit, priceOf, WEAPONS, FINISHES, OUTFITS, PRICES, PACKS, EARN } from './public/js/rules.js';
+import { openBank, cleanKey, newKey, idOf } from './bank.js';
 import { KINDS } from './public/js/skins.js';
 
 let server;
+let bank;
+let rich;
+const EVERYTHING = Object.entries(PRICES).flatMap(([kind, list]) => Object.keys(list).map((id) => `${kind}:${id}`));
 before(async () => {
-  server = await startServer(0, { countdownMs: 30, roundEndMs: 30, matchGraceMs: 150, world: { bots: false, respawnMs: 60, restMs: 80, goal: 2 } });
+  bank = await openBank();
+  rich = (await bank.create()).key;
+  bank.store.wallets.get(idOf(rich)).owned.push(...EVERYTHING);
+  server = await startServer(0, { bank, fairMatchMs: 0, countdownMs: 30, roundEndMs: 30, matchGraceMs: 150, world: { bots: false, respawnMs: 60, restMs: 80, goal: 2 } });
 });
 after(() => server.close());
 
@@ -40,7 +47,7 @@ async function client() {
 
 async function duel(loadout) {
   const a = await client();
-  a.send({ t: 'create', name: 'Ana' });
+  a.send({ t: 'create', name: 'Ana', wallet: rich });
   await a.until(() => a.code);
   const b = await client();
   b.send({ t: 'join', code: a.code.toLowerCase(), name: '<b>Ben' });
@@ -105,7 +112,7 @@ test('overcharge needs a full meter and boosts damage', async () => {
 });
 
 test('loadouts and falloff are cleaned', () => {
-  assert.deepEqual(cleanLoadout(['nova', 'nova', 'bad', 5]), ['nova', 'pulse', 'ripper']);
+  assert.deepEqual(cleanLoadout(['nova', 'nova', 'bad', 5], ['weapon:nova']), ['nova', 'pulse', 'ripper']);
   assert.deepEqual(cleanLoadout('x'), ['pulse', 'ripper', 'longshot']);
   assert.ok(damageFor('scatter', 'body', 0) < damageFor('scatter', 'body', 99));
   assert.equal(damageFor('scatter', 'body', 'x'), damageFor('scatter', 'body', 0));
@@ -569,7 +576,7 @@ test('every weapon is complete and none is far stronger than the rest', () => {
 
 test('every skin uses a real pattern and is accepted by the server', () => {
   for (const [id, look] of Object.entries(FINISHES)) {
-    assert.equal(cleanFinish(id), id);
+    assert.equal(cleanFinish(id, EVERYTHING), id);
     assert.ok(KINDS.includes(look.kind ?? 'plain'), id);
     assert.ok(Number.isInteger(look.shell) && Number.isInteger(look.trim), id);
   }

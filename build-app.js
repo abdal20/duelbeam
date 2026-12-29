@@ -24,7 +24,7 @@ const CSP = [
   "default-src 'self' capacitor:",
   "script-src 'self' capacitor: blob: 'unsafe-inline' 'wasm-unsafe-eval'",
   "style-src 'self' capacitor: 'unsafe-inline'",
-  `connect-src 'self' capacitor: blob: data: ${server.replace(/^https/, 'wss')}`.trim(),
+  `connect-src 'self' capacitor: blob: data: ${server} ${server.replace(/^https/, 'wss')}`.trim(),
   "worker-src 'self' capacitor: blob:",
   "img-src 'self' capacitor: data: blob:",
   "media-src 'self' capacitor: blob:",

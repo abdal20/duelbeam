@@ -9,9 +9,11 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import {
   WEAPONS, MAX_HP, SHIELD_HP, ROUND_MS, WINS_NEEDED, OVER_MS, CHILL_MS, CHILL_SLOW,
-  damageFor, fullAmmo, cleanLoadout, cleanFinish,
+  damageFor, fullAmmo, cleanLoadout, cleanFinish, EARN,
 } from './public/js/rules.js';
 import { World } from './world.js';
+import { openBank } from './bank.js';
+import { makeShop } from './shop.js';
 
 const squeeze = promisify(brotliCompress);
 const SQUEEZED = new Set(['.html', '.css', '.js', '.mjs', '.wasm', '.svg', '.onnx', '.task']);
@@ -48,7 +50,9 @@ const ROUND_END_MS = 3500;
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 const JITTER_MS = 300;
 
-export function startServer(port = 3000, options = {}) {
+export async function startServer(port = 3000, options = {}) {
+  const bank = options.bank ?? await openBank();
+  const shop = makeShop(bank, options.shop);
   const countdownMs = options.countdownMs ?? COUNTDOWN_MS;
   const roundEndMs = options.roundEndMs ?? ROUND_END_MS;
   const roundMs = options.roundMs ?? ROUND_MS;
@@ -74,8 +78,9 @@ export function startServer(port = 3000, options = {}) {
       path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
     } catch {
       res.writeHead(400).end();
-      return;
+      return undefined;
     }
+    if (path.startsWith('/api/')) return shop.answer(req, res, path);
     if (path === '/') path = '/index.html';
     const [prefix, dir] = MOUNTS.find(([p]) => path.startsWith(p));
     const file = normalize(join(dir, path.slice(prefix.length)));
@@ -100,12 +105,20 @@ export function startServer(port = 3000, options = {}) {
     } catch {
       res.writeHead(404).end('Not found');
     }
+    return undefined;
   });
 
   const send = (p, msg) => {
     if (p.ws?.readyState === 1) p.ws.send(JSON.stringify(msg));
   };
   const broadcast = (room, msg) => room.players.forEach((p) => send(p, msg));
+
+  const reward = (p, amount, why) => {
+    if (!p.purse) return;
+    bank.earn(p.purse, amount).then((wallet) => {
+      if (wallet) send(p, { t: 'coins', add: wallet.extra, coins: wallet.coins, why, full: wallet.earned >= EARN.dailyCap });
+    }).catch((error) => console.error('Coins were not saved:', error.message));
+  };
 
   const sync = (room) => {
     const players = room.players.map((p) => ({
@@ -149,6 +162,7 @@ export function startServer(port = 3000, options = {}) {
     room.winner = winner?.id ?? null;
     if (winner && winner.score >= WINS_NEEDED) {
       setPhase(room, 'matchEnd');
+      if (Date.now() - room.startedAt > (options.fairMatchMs ?? 25000)) room.players.forEach((p) => reward(p, p === winner ? EARN.matchWin : EARN.matchPlayed, p === winner ? 'You won the duel' : 'You finished the duel'));
     } else {
       setPhase(room, 'roundEnd', roundEndMs, () => {
         room.round += 1;
@@ -196,7 +210,7 @@ export function startServer(port = 3000, options = {}) {
     const p = {
       id, ws, name: cleanName(name), token: randomBytes(16).toString('hex'), score: 0, hp: MAX_HP, shield: 0,
       ready: false, shieldUsed: false, flashUsed: false, ammo: fullAmmo(), readyAt: {}, nextFire: 0,
-      chillUntil: 0, overUntil: 0, charge: 0, loadout: cleanLoadout(), finish: 'bone',
+      chillUntil: 0, overUntil: 0, charge: 0, loadout: cleanLoadout(), finish: 'bone', purse: ws.purse ?? null,
     };
     room.players.push(p);
     ws.room = room;
@@ -213,7 +227,7 @@ export function startServer(port = 3000, options = {}) {
   };
 
   const openWorld = (online, map) => {
-    const world = new World(newCode(), { ...options.world, online, map, onEmpty: (w) => worlds.delete(w.code) });
+    const world = new World(newCode(), { ...options.world, online, map, reward, onEmpty: (w) => worlds.delete(w.code) });
     worlds.set(world.code, world);
     return world;
   };
@@ -234,7 +248,7 @@ export function startServer(port = 3000, options = {}) {
     } else if (msg.how !== 'create') return undefined;
     if (!world && worlds.size >= 150) return fail('The server is full. Try again soon.');
     world ??= openWorld(msg.how === 'online', msg.how === 'online' ? 'harbor' : msg.map);
-    return seat(ws, world, world.add({ ws, name: cleanName(msg.name), loadout: msg.loadout, finish: msg.finish }));
+    return seat(ws, world, world.add({ ws, name: cleanName(msg.name), loadout: msg.loadout, finish: msg.finish, outfit: msg.outfit, purse: ws.purse, owned: bank.owned(ws.purse) }));
   };
 
   const enter = (ws, msg) => {
@@ -331,11 +345,12 @@ export function startServer(port = 3000, options = {}) {
     }
     if (msg.t === 'ready' && ['lobby', 'matchEnd'].includes(room.phase)) {
       p.ready = true;
-      p.loadout = cleanLoadout(msg.loadout);
-      p.finish = cleanFinish(msg.finish);
+      p.loadout = cleanLoadout(msg.loadout, bank.owned(p.purse));
+      p.finish = cleanFinish(msg.finish, bank.owned(p.purse));
       if (room.players.length === 2 && room.players.every((x) => x.ready && x.ws)) {
         room.players.forEach((x) => { x.score = 0; x.charge = 0; });
         room.round = 1;
+        room.startedAt = Date.now();
         return startRound(room);
       }
       return sync(room);
@@ -382,7 +397,22 @@ export function startServer(port = 3000, options = {}) {
       } catch {
         return undefined;
       }
-      if (msg && typeof msg === 'object') handle(ws, msg);
+      if (!msg || typeof msg !== 'object') return undefined;
+      if (ws.waiting) {
+        if (ws.waiting.length < 40) ws.waiting.push(msg);
+        return undefined;
+      }
+      if (typeof msg.wallet !== 'string' || ws.purse || ws.asked) {
+        handle(ws, msg);
+        return undefined;
+      }
+      ws.asked = true;
+      ws.waiting = [msg];
+      bank.open(msg.wallet).then((wallet) => { ws.purse = wallet?.id ?? null; }).catch((error) => console.error('Wallet did not open:', error.message)).finally(() => {
+        const { waiting } = ws;
+        ws.waiting = null;
+        if (ws.readyState === 1) waiting.forEach((m) => handle(ws, m));
+      });
       return undefined;
     });
     ws.on('close', () => {
@@ -409,6 +439,7 @@ export function startServer(port = 3000, options = {}) {
       rooms,
       worlds,
       close: () => {
+        shop.close();
         clearInterval(heartbeat);
         wss.clients.forEach((ws) => ws.terminate());
         worlds.forEach((world) => world.close());
@@ -425,7 +456,14 @@ export function startServer(port = 3000, options = {}) {
   });
 }
 
+export async function fromSettings({ env } = process) {
+  const bank = await openBank({ url: env.DATABASE_URL, file: join(ROOT, 'data/wallets.json') });
+  if (!bank.safe) console.log('No DATABASE_URL, so coins are only kept in data/wallets.json on this computer.');
+  if (/_live_/.test(env.STRIPE_SECRET_KEY ?? '') && !bank.safe) console.log('Real sales stay off until DATABASE_URL is set.');
+  return { bank, shop: { stripeKey: env.STRIPE_SECRET_KEY, hookSecret: env.STRIPE_WEBHOOK_SECRET, address: env.PUBLIC_URL ?? env.RENDER_EXTERNAL_URL } };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const { port } = await startServer(Number(process.env.PORT) || 3000);
+  const { port } = await startServer(Number(process.env.PORT) || 3000, await fromSettings());
   console.log(`Beam Duel is running on http://localhost:${port}`);
 }

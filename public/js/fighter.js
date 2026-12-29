@@ -2,11 +2,12 @@ import { THREE, carriedShape } from './scene.js';
 import { SKIN, skinUniforms, setSkin } from './skins.js';
 import { Shape } from './surfaces.js';
 import { FINISHES, MAX_HP } from './rules.js';
+import { dressUp, BACKS } from './outfits.js';
 import { groundAt } from './world-map.js';
 
-const PART = { shell: 0, trim: 1, dark: 2, light: 3 };
+const PART = { shell: 0, trim: 1, dark: 2, light: 3, metal: 5, plastic: 6, glow: 7, cloth: 8 };
 const CARRY = 0.86;
-const BONES = ['hips', 'chest', 'head', 'gun', 'armL', 'armR', 'foreL', 'foreR', 'thighL', 'thighR', 'shinL', 'shinR', 'footL', 'footR'];
+const BONES = ['hips', 'chest', 'head', 'gun', 'armL', 'armR', 'foreL', 'foreR', 'thighL', 'thighR', 'shinL', 'shinR', 'footL', 'footR', 'back'];
 const THIGH = 0.43;
 const SHIN = 0.42;
 const ARM = 0.27;
@@ -18,16 +19,19 @@ const block = (w, h, d, bevel = 0.02) => new Shape().box({ x: 0, y: -h / 2, z: 0
 const pipe = (top, bottom, h, sides = 14) => new THREE.CylinderGeometry(top, bottom, h, sides);
 const ball = (r, w = 16, h = 12) => new THREE.SphereGeometry(r, w, h);
 
-function buildBody() {
+function buildBody(outfit) {
   const shape = new Shape();
   const bones = [];
   const parts = [];
-  const add = (bone, part, geometry, matrix) => {
+  const tones = [];
+  const tone = new THREE.Color();
+  const add = (bone, part, geometry, matrix, color = 0) => {
     const before = shape.position.length;
     shape.add(geometry, matrix ?? place());
     for (let i = before; i < shape.position.length; i += 3) {
       bones.push(BONES.indexOf(bone), 0, 0, 0);
       parts.push(PART[part]);
+      tone.set(color).toArray(tones, tones.length);
     }
     geometry.dispose();
   };
@@ -58,10 +62,11 @@ function buildBody() {
   add('head', 'dark', block(0.19, 0.1, 0.12, 0.035), place(0, 0.105, -0.082));
   add('head', 'light', block(0.165, 0.032, 0.03, 0.012), place(0, 0.118, -0.137));
   add('head', 'trim', block(0.13, 0.07, 0.09, 0.025), place(0, 0.022, -0.075));
-  add('head', 'shell', block(0.035, 0.05, 0.2, 0.014), place(0, 0.255, 0.02));
+  const bare = outfit === 'unit';
+  if (bare) add('head', 'shell', block(0.035, 0.05, 0.2, 0.014), place(0, 0.255, 0.02));
   for (const s of [-1, 1]) {
     add('head', 'trim', pipe(0.045, 0.045, 0.035, 18), place(s * 0.128, 0.11, 0.012, 1, 1, 1, 0, 0, Math.PI / 2));
-    add('head', 'dark', pipe(0.005, 0.007, 0.15, 6), place(s * 0.138, 0.2, 0.03, 1, 1, 1, 0.3));
+    if (bare) add('head', 'dark', pipe(0.005, 0.007, 0.15, 6), place(s * 0.138, 0.2, 0.03, 1, 1, 1, 0.3));
   }
   for (const [side, s] of [['L', -1], ['R', 1]]) {
     add(`arm${side}`, 'shell', ball(0.1, 18, 14), place(s * 0.02, -0.005, 0, 0.95, 0.95, 1.1));
@@ -72,7 +77,7 @@ function buildBody() {
     add(`fore${side}`, 'dark', pipe(0.036, 0.034, FORE), place(0, -FORE / 2, 0));
     add(`fore${side}`, 'light', pipe(0.0475, 0.0465, 0.012, 16), place(0, -0.19, 0));
     add(`fore${side}`, 'dark', block(0.06, 0.09, 0.075), place(0, -FORE - 0.015, 0));
-    add(`thigh${side}`, 'dark', pipe(0.066, 0.05, THIGH), place(0, -THIGH / 2, 0));
+    add(`thigh${side}`, 'dark', pipe(0.054, 0.046, THIGH), place(0, -THIGH / 2, 0));
     add(`thigh${side}`, 'shell', block(0.13, 0.27, 0.14, 0.04), place(s * 0.008, -0.17, -0.012));
     add(`thigh${side}`, 'trim', block(0.02, 0.13, 0.08, 0.008), place(s * 0.078, -0.17, 0));
     add(`shin${side}`, 'dark', ball(0.057), place(0, 0, 0));
@@ -85,16 +90,22 @@ function buildBody() {
     add(`foot${side}`, 'trim', block(0.105, 0.05, 0.09, 0.02), place(0, -0.032, -0.16));
     add(`foot${side}`, 'dark', block(0.122, 0.022, 0.29, 0.008), place(0, -0.062, -0.055));
   }
+  dressUp(outfit, { add, block, pipe, ball, place });
   const geometry = shape.build();
   geometry.deleteAttribute('color');
   geometry.deleteAttribute('lift');
   geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(bones, 4));
   geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(bones.map((_, i) => (i % 4 ? 0 : 1)), 4));
+  geometry.setAttribute('tone', new THREE.Float32BufferAttribute(tones, 3));
   geometry.setAttribute('part', new THREE.Float32BufferAttribute(parts, 1));
   return geometry;
 }
 
-let bodyShape;
+const bodies = new Map();
+function bodyOf(outfit) {
+  if (!bodies.has(outfit)) bodies.set(outfit, buildBody(outfit));
+  return bodies.get(outfit);
+}
 const shadowShape = new THREE.CircleGeometry(0.5, 24).rotateX(-Math.PI / 2);
 const ringShape = new THREE.RingGeometry(0.42, 0.48, 40).rotateX(-Math.PI / 2);
 const bubbleShape = new THREE.IcosahedronGeometry(1, 4);
@@ -153,7 +164,7 @@ function armorUniforms(look) {
 }
 
 function armorMaterial(uniforms) {
-  const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 1 });
+  const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 1, side: THREE.DoubleSide });
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute float part;\nattribute vec3 tone;\nvarying vec3 vTone;\nvarying vec3 vSkinP;\nvarying vec3 vSkinN;\nvarying float vEdge;\nvarying float vPart;\nvarying vec3 vRaw;\nvarying float vHigh;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvPart = part;\nvTone = tone;\nvSkinP = position;\nvSkinN = normal;\nvEdge = 0.0;\nvRaw = position;').replace('#include <project_vertex>', '#include <project_vertex>\nvHigh = transformed.y;');
@@ -171,14 +182,14 @@ function armorMaterial(uniforms) {
         skinGlow = vec3(0.0); skinHigh = 0.0;
         if (kind == 0) readSkin(saturate(dot(normalize(vNormal), normalize(vViewPosition))));
         diffuseColor.rgb = kind == 0 ? skinColor : kind > 4 ? vTone : kind == 1 ? trimColor * (0.8 + wear * 0.2) : vec3(0.045, 0.04, 0.05) + wear * 0.012;`)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = kind == 0 ? skinRough + wear * 0.05 : (kind == 1 ? 0.4 : kind == 5 ? 0.22 : kind == 6 ? 0.28 : 0.55) + wear * 0.14;')
-      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = kind == 0 ? skinMetal : kind == 1 ? 0.75 : kind == 5 ? 1.0 : kind == 6 ? 0.0 : 0.4;')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = kind == 0 ? skinRough + wear * 0.05 : (kind == 1 ? 0.4 : kind == 5 ? 0.22 : kind == 6 ? 0.28 : kind == 8 ? 0.86 : 0.55) + wear * 0.14;')
+      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = kind == 0 ? skinMetal : kind == 1 ? 0.75 : kind == 5 ? 1.0 : kind == 6 || kind == 8 ? 0.0 : 0.4;')
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nif (kind == 0) normal = skinBump(normal, -vViewPosition);')
       .replace('#include <emissivemap_fragment>', `
         if (kind == 3) totalEmissiveRadiance += lightColor * 2.6;
         if (kind == 7) totalEmissiveRadiance += vTone * 1.5;
         totalEmissiveRadiance += skinGlow;
-        float rim = pow(1.0 - saturate(dot(normalize(vNormal), normalize(vViewPosition))), 2.5);
+        float rim = pow(1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition))), 2.5) * (kind == 8 ? 0.35 : 1.0);
         totalEmissiveRadiance += (shellColor * 0.5 + 0.35) * rim * 0.55 + (kind == 0 ? shellColor * 0.07 : vec3(0.0));
         totalEmissiveRadiance += vec3(1.0, 0.75, 0.6) * flash * (0.12 + rim * 1.6);
         if (rise < 1.0) totalEmissiveRadiance += lightColor * smoothstep(0.24, 0.0, edgeOn) * 5.0;`);
@@ -198,13 +209,12 @@ function bubbleMaterial() {
   });
 }
 
-export function makeFighter(finish) {
-  bodyShape ??= buildBody();
+export function makeFighter(finish, outfit = 'unit') {
   const look = FINISHES[finish] ?? FINISHES.bone;
   const uniforms = armorUniforms(look);
   const bones = Object.fromEntries(BONES.map((name) => [name, new THREE.Bone()]));
   const list = Object.values(bones);
-  const mesh = new THREE.SkinnedMesh(bodyShape, armorMaterial(uniforms));
+  const mesh = new THREE.SkinnedMesh(bodyOf(outfit), armorMaterial(uniforms));
   mesh.add(...list);
   mesh.bind(new THREE.Skeleton(list, list.map(() => new THREE.Matrix4())), new THREE.Matrix4());
   mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.95, 0), 1.5);
@@ -224,7 +234,7 @@ export function makeFighter(finish) {
   const tag = nameTag();
   group.add(mesh, carry, shadow, ring, bubble, tag);
   return {
-    carry, holding: null, tip: new THREE.Vector3(0, 0, -0.5), reach: 0.12,
+    outfit, back: BACKS[outfit], swing: 0, carry, holding: null, tip: new THREE.Vector3(0, 0, -0.5), reach: 0.12,
     group, mesh, bones, uniforms, shadow, ring, bubble, tag, look, phase: Math.random(), vx: 0, vz: 0, spin: 0, land: 0, fall: 0, air: 0, kick: 0, twist: 0, lean: 0, side: 0, planted: [true, true], lift: [0, 0],
     feet: [new THREE.Vector3(-0.13, ANKLE, 0), new THREE.Vector3(0.13, ANKLE, 0)],
   };
@@ -375,6 +385,20 @@ export function poseFighter(model, map, { x, y, z, yaw, pitch }, time, dt, id, e
   euler.order = 'XYZ';
   bones.head.position.set(0, 0.425, -0.005).applyQuaternion(bones.chest.quaternion).add(chest);
   bones.head.quaternion.setFromEuler(euler.set(pitch * 0.85 - model.lean * 0.3, 0, model.side * 0.3));
+
+  if (model.back) {
+    const pulled = Math.max(-0.15, Math.min(1.15, -model.vz * 0.17 + (speedY < 0 ? -speedY * 0.06 : 0))) + 0.06 + Math.sin(time * 5.2 + id) * 0.035 * (0.4 + moving);
+    model.swing += (pulled - model.swing) * ease(6, dt);
+    const { back } = bones;
+    if (model.back === 'tail') {
+      back.position.set(0, 0.02, 0.1).applyQuaternion(bones.hips.quaternion).add(hips);
+      back.quaternion.setFromEuler(euler.set(-model.swing * 0.35, Math.sin(time * 2.4 + id) * 0.22 + Math.sin(wave / 2) * 0.3 * moving, 0));
+    } else {
+      if (model.back === 'cape') back.position.set(0, 0.385, 0.26).applyQuaternion(bones.chest.quaternion).add(chest);
+      else back.position.set(0, 0.17, 0.17).applyQuaternion(bones.head.quaternion).add(bones.head.position);
+      back.quaternion.setFromEuler(euler.set(-model.swing * (model.back === 'cape' ? 0.8 : 1.1), 0, Math.sin(time * 3.1 + id) * 0.05));
+    }
+  }
 
   tilt.setFromEuler(euler.set(pitch + model.kick * 0.14, 0, 0));
   const pivot = V[8].set(0.02, 0.27, 0).applyQuaternion(bones.chest.quaternion).add(chest);

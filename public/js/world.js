@@ -235,9 +235,9 @@ export class WorldGame {
         continue;
       }
       let other = this.others.get(id);
-      const finish = this.names.get(id)?.finish;
+      const { finish, outfit } = this.names.get(id) ?? {};
       if (!other && finish) {
-        other = { model: makeFighter(finish), past: [], seenYaw: yaw };
+        other = { model: makeFighter(finish, outfit), past: [], seenYaw: yaw };
         other.model.uniforms.rise.value = 0;
         this.scene.world.add(other.model.group);
         this.others.set(id, other);

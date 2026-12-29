@@ -398,7 +398,7 @@ const BLASTERS = {
   }),
 };
 
-Object.assign(BLASTERS, toyBuilders({ plate, tube, hoop, orb, box, rail, ribs, guard, rifleGrip, both, grouped, flashHider, shell, trim, black, rubber, steel, brass, glass, hole, wood, candy, light, detail }));
+Object.assign(BLASTERS, toyBuilders({ plate, tube, hoop, orb, box, rail, ribs, guard, rifleGrip, both, grouped, flashHider, shell, trim, black, rubber, steel, brass, glass, hole, wood, candy, coat, light, detail }));
 
 function assemble(id, energy) {
   const made = BLASTERS[id](energy);
@@ -425,7 +425,7 @@ export function carriedShape(id) {
     if (!node.isMesh) return;
     const { material, geometry } = node;
     const color = material.userData.skin?.skinA.value ?? material.color;
-    const part = known.get(material) ?? (material.isMeshBasicMaterial ? 7 : [steel, brass].includes(material) || material.metalness > 0.8 ? 5 : 6);
+    const part = known.get(material) ?? (material.isMeshBasicMaterial ? 7 : (material.userData.skin?.skinLook.value.y ?? material.metalness) > 0.6 ? 5 : 6);
     const before = shape.position.length;
     if (node.isInstancedMesh) {
       for (let i = 0; i < node.count; i += 2) {
@@ -904,7 +904,8 @@ export class Scene {
     blaster.energy.color.setHex(over ? 0xffffff : WEAPONS[this.weapon].color).multiplyScalar(pulse + this.heat * 0.6);
     blaster.bloom.material.opacity = (over ? 0.9 : 0.4) * pulse;
 
-    this.gun.visible = mode !== 'off';
+    if (this.guest) this.guest.visible = mode === 'armory' && this.showGuest;
+    this.gun.visible = mode !== 'off' && !this.guest?.visible;
     this.stage.visible = staged;
     if (staged) {
       const wide = this.aspect > 0.95;
@@ -920,6 +921,11 @@ export class Scene {
       this.stage.position.set(x, y - (mode === 'armory' && !wide ? 0.33 : 0.4), depth);
       this.stage.scale.setScalar(wide ? 1.1 : mode === 'armory' ? 0.55 : 0.68);
       this.stage.rotation.x = 0.12;
+      if (this.guest) {
+        this.guest.position.copy(this.stage.position).add(new THREE.Vector3(0, wide ? -0.02 : 0.025, 0));
+        this.guest.scale.setScalar(wide ? 0.44 : this.aspect > 0.52 ? 0.25 : 0.31);
+        this.guest.rotation.y = 0.35 + this.spin + Math.sin(time * 0.5) * 0.4;
+      }
       this.cone.material.opacity = 0.045 + Math.sin(time * 2) * 0.012;
       this.rings.forEach((ring, i) => ring.scale.setScalar(1 + Math.sin(time * 1.6 - i) * 0.012));
       this.patrol.forEach((drone, i) => {

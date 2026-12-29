@@ -39,11 +39,11 @@ input::placeholder { color: #9d8fab; }
 #frost.on { opacity: .75; }
 #boost.on { opacity: .8; }
 #blind { background: #fff6dd; opacity: 0; }
-body:is([data-screen=home], [data-screen=armory], [data-screen=worlds]) :is(#camera, #tint, #overlay) { visibility: hidden; }
+body:is([data-screen=home], [data-screen=armory], [data-screen=worlds], [data-screen=shop]) :is(#camera, #tint, #overlay) { visibility: hidden; }
 
 .screen { position: absolute; inset: 0; display: none; padding: calc(var(--top) + 12px) 24px var(--bottom); overflow-y: auto; }
-[data-screen=home] #home, [data-screen=armory] #armory, [data-screen=lobby] #lobby, [data-screen=worlds] #worlds, [data-screen=end] #end { display: flex; flex-direction: column; }
-body:is([data-screen=home], [data-screen=armory], [data-screen=worlds]) { background: radial-gradient(ellipse 90% 46% at 50% 42%, #5a3a70, #2c1f3b 55%, var(--ink)); }
+[data-screen=home] #home, [data-screen=armory] #armory, [data-screen=lobby] #lobby, [data-screen=worlds] #worlds, [data-screen=shop] #shop, [data-screen=end] #end { display: flex; flex-direction: column; }
+body:is([data-screen=home], [data-screen=armory], [data-screen=worlds], [data-screen=shop]) { background: radial-gradient(ellipse 90% 46% at 50% 42%, #5a3a70, #2c1f3b 55%, var(--ink)); }
 #home { justify-content: space-between; gap: 16px; }
 #home > *, #armory > * { width: 100%; max-width: 420px; margin-inline: auto; }
 h1 { display: flex; flex-direction: column; font: italic 800 clamp(80px, 27vw, 124px)/.76 Barlow, sans-serif; letter-spacing: -.035em; color: var(--bone); position: relative; }
@@ -95,6 +95,8 @@ html.native-camera, .native-camera body { background: transparent; }
 .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 h2 { font: italic 800 60px/.9 Barlow, sans-serif; color: var(--lime); }
 #armory { justify-content: space-between; }
+#armory .top { align-items: center; gap: 12px; }
+#armory .top h2 { flex: 1; font-size: clamp(38px, 13vw, 56px); }
 .top { display: flex; justify-content: space-between; align-items: start; }
 .panel { display: grid; gap: 12px; padding: 16px; background: #1b1424e6; border: 2px solid var(--line); border-radius: 18px; }
 #gunBlurb { font-size: 19px; line-height: 1.2; }
@@ -102,22 +104,60 @@ h2 { font: italic 800 60px/.9 Barlow, sans-serif; color: var(--lime); }
 #stats dt { color: var(--dim); }
 #stats dd { margin: 0; height: 10px; background: #120d19; transform: skewX(-14deg); border-radius: 2px; overflow: hidden; }
 #stats dd i { display: block; height: 100%; background: var(--gun); transform-origin: left; transition: transform .25s; }
-#kinds { display: grid; grid-template-columns: repeat(4, 1fr); border: 2px solid var(--line); border-radius: 12px; }
-#kinds button { padding: 0; min-height: 40px; background: none; border: 0; box-shadow: none; color: var(--dim); }
-#kinds button[aria-pressed=true] { background: var(--line); color: var(--bone); }
+.switch { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border: 2px solid var(--line); border-radius: 12px; }
+.switch button { padding: 0; min-height: 40px; background: none; border: 0; box-shadow: none; color: var(--dim); }
+.switch button[aria-pressed=true] { background: var(--line); color: var(--bone); }
+#tabs button { font: italic 800 21px/1 Barlow, sans-serif; }
+#tabs button[aria-pressed=true] { background: var(--bone); color: var(--ink); }
+#kinds { border: 0; margin: -4px 0; }
+.coin { display: inline-block; width: 1.05em; height: 1.05em; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fff3b8 0 12%, #ffcf3f 13% 48%, #e39a14 49% 58%, #ffcf3f 59% 72%, #b56f08 73%); vertical-align: -.17em; }
+.balance { display: flex; align-items: center; gap: 7px; font: italic 800 28px/1 Barlow, sans-serif; font-variant-numeric: tabular-nums; }
+#purse { position: absolute; top: calc(var(--top) + 8px); right: 18px; z-index: 1; display: flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 14px; border-color: #e3a62c; font: italic 800 22px/1 Barlow, sans-serif; font-variant-numeric: tabular-nums; }
+#home > #purse { width: auto; }
+#purse.gift::after { content: ""; position: absolute; top: -5px; right: -5px; width: 14px; height: 14px; border-radius: 50%; background: var(--coral); }
+#shop .sheet { gap: 11px; }
+#shop .top { align-items: center; }
+#shop .note:empty, #armoryNote:empty { display: none; }
+h3 { font: italic 800 26px/1 Barlow, sans-serif; }
+#buying { display: grid; gap: 10px; padding-top: 12px; border-top: 2px solid var(--line); }
+#buying[hidden], #tryIt[hidden], .balance[hidden] { display: none; }
+.tick { display: grid; grid-template-columns: 24px 1fr; gap: 10px; align-items: center; line-height: 1.2; }
+.tick input { width: 24px; height: 24px; accent-color: var(--lime); }
+#packs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+#packs button { display: grid; gap: 5px; padding: 12px 4px; justify-items: center; border-color: #e3a62c; }
+#packs b { font: italic 800 30px/.9 Barlow, sans-serif; color: #ffd45c; }
+#packs span { font-size: 14px; line-height: 1.05; color: var(--dim); }
+#packs strong { font-size: 19px; }
+.fine { font-size: 15px; line-height: 1.25; color: var(--dim); }
+.fine a { color: var(--bone); }
+summary { min-height: 40px; display: flex; align-items: center; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+details[open] { display: grid; gap: 10px; }
+details .join { margin-top: 8px; align-items: center; }
+#walletCode { font-size: 18px; letter-spacing: .02em; user-select: text; -webkit-user-select: text; }
+#oldCode { text-transform: uppercase; }
+#oldCode::placeholder { text-transform: none; }
+.deal { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr auto; gap: 10px; }
+.deal .buy { background: #ffcf3f; border-color: #ffcf3f; }
+[data-price] { position: relative; }
+#guns [data-price], #outfits [data-price] { padding-bottom: 15px !important; }
+[data-price]::before { content: attr(data-price); position: absolute; left: 0; right: 0; bottom: 2px; font: 600 13px/1 Barlow, sans-serif; color: #ffcf3f; }
+#guns [data-price][aria-pressed=true]::before, #outfits [data-price][aria-pressed=true]::before { color: #7a4d00; }
+#finishes [data-price]::before { left: 50%; right: auto; bottom: 0; transform: translateX(-50%); padding: 2px 6px; background: #120d19; border-radius: 6px; }
 #guns { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-#guns.many { gap: 6px; }
 #guns.few { grid-template-columns: repeat(3, 1fr); }
 #guns button[hidden] { display: none; }
-#guns button { position: relative; padding: 0; font-size: 17px; border-bottom: 5px solid var(--gun); }
+#guns button, #outfits button { position: relative; padding: 0; min-height: 46px; font-size: 17px; border-bottom: 5px solid var(--gun); }
 #guns button[aria-pressed=true] { background: var(--bone); color: var(--ink); border-color: var(--bone); border-bottom-color: var(--gun); }
 #guns button[data-slot]::after { content: attr(data-slot); position: absolute; top: -7px; right: -5px; width: 22px; height: 22px; border-radius: 50%; background: var(--lime); color: var(--ink); font-size: 15px; line-height: 22px; }
-#finishes { display: none; grid-template-columns: repeat(5, 1fr); gap: 4px 8px; max-height: 46vh; overflow-y: auto; }
+#finishes { display: none; grid-template-columns: repeat(6, 1fr); gap: 4px 6px; max-height: 40vh; overflow-y: auto; }
 #finishes button { min-height: 0; padding: 0; background: none; border-color: transparent; border-radius: 12px; box-shadow: none; }
 #finishes canvas { display: block; width: 100%; max-width: 56px; margin: auto; }
 #finishes button[aria-pressed=true] { border-color: var(--lime); }
-.skins :is(#stats, #guns, #equip) { display: none; }
-.skins #finishes { display: grid; }
+#outfits { display: none; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+#outfits button { min-height: 46px; border-bottom: 2px solid var(--line); }
+#outfits button[aria-pressed=true] { background: var(--bone); color: var(--ink); border-color: var(--bone); }
+[data-tab=skins] :is(#stats, #kinds, #guns), [data-tab=players] :is(#stats, #kinds, #guns) { display: none; }
+[data-tab=skins] #finishes, [data-tab=players] #outfits { display: grid; }
 h2.lost { color: var(--coral); }
 
 #hud { position: absolute; inset: 0; display: none; touch-action: none; }
@@ -213,8 +253,8 @@ h2.lost { color: var(--coral); }
   .safety { font-size: 14px; }
   .panel { gap: 9px; padding: 12px; }
   #stats { gap: 0 12px; font-size: 16px; }
-  #kinds button { min-height: 34px; }
-  #guns button { min-height: 42px; }
+  .switch button { min-height: 34px; }
+  #guns button, #outfits button { min-height: 40px; }
   #armory .primary { min-height: 48px; }
   #home header p { font-size: 17px; margin-top: 12px; }
 }

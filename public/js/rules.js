@@ -105,6 +105,22 @@ export const WEAPONS = {
     name: 'Vortex', blurb: 'Throws a tiny storm. Whoever it touches slows down.', color: 0x9a7bff,
     damage: 28, interval: 1000, mag: 4, reload: 2200, assist: 2.3, kick: 1.3, range: 0.6, flat: true, chill: true, fx: 'vortex',
   },
+  inferno: {
+    name: 'Inferno', blurb: 'A dragon head that breathes fire at anyone close.', color: 0xff6a1a, epic: true,
+    damage: 8, interval: 95, mag: 40, reload: 2000, auto: true, assist: 1.7, kick: 0.2, range: 0.25, falloff: true, fx: 'fire',
+  },
+  starbow: {
+    name: 'Starbow', blurb: 'A crossbow that shoots a falling star.', color: 0xfff0a0, epic: true,
+    damage: 44, interval: 960, mag: 5, reload: 2000, assist: 0.9, kick: 1.1, range: 1, fx: 'star',
+  },
+  kraken: {
+    name: 'Kraken', blurb: 'Four quick bites. Gives back a little health.', color: 0x3de0c0, epic: true,
+    damage: 10, interval: 150, mag: 24, reload: 1800, burst: 4, assist: 1.05, kick: 0.35, range: 0.6, leech: 0.25,
+  },
+  saturn: {
+    name: 'Saturn', blurb: 'Launches a small planet. Close is good enough.', color: 0xffc27a, epic: true,
+    damage: 30, interval: 1050, mag: 4, reload: 2100, assist: 2.4, kick: 1.5, range: 0.6, flat: true, fx: 'planet',
+  },
   bubbler: {
     name: 'Bubbler', blurb: 'Hold for a stream of bubbles. Very hard to miss.', color: 0x8fe6ff, fun: true,
     damage: 9, interval: 150, mag: 28, reload: 1500, auto: true, assist: 1.8, kick: 0.15, range: 0.4, flat: true, fx: 'bubble',
@@ -159,6 +175,49 @@ export const FINISHES = {
   donut: { name: 'Donut', shell: 0xff7ab8, trim: 0x7a4a26, kind: 'sprinkles', b: 0xd9975a, metal: 0, wear: 0, bump: 0.0022 },
 };
 
+export const OUTFITS = {
+  unit: { name: 'Unit', blurb: 'The robot everyone starts with.' },
+  cadet: { name: 'Cadet', blurb: 'First day on the job. Has a cap.' },
+  cowboy: { name: 'Sheriff', blurb: 'This harbor is not big enough for two.' },
+  knight: { name: 'Knight', blurb: 'Polite, loud and very shiny.' },
+  pumpkin: { name: 'Pumpkin', blurb: 'Glows in the dark. Cannot help it.' },
+  ninja: { name: 'Ninja', blurb: 'You did not see anything.' },
+  pirate: { name: 'Captain', blurb: 'Lost the ship. Kept the hat.' },
+  astro: { name: 'Astronaut', blurb: 'One small step, one big jump pad.' },
+  cat: { name: 'Cat', blurb: 'Knocks your things off the shelf.' },
+  dino: { name: 'Dino', blurb: 'Short arms, big smile.' },
+  wizard: { name: 'Wizard', blurb: 'Says the beard is real.' },
+  samurai: { name: 'Samurai', blurb: 'Calm face, golden horns.' },
+  king: { name: 'King', blurb: 'Crown, cape and no chores.' },
+};
+
+export const PRICES = {
+  weapon: {
+    trident: 300, frost: 400, leech: 500, nova: 500, arc: 450, rail: 600, prism: 500, vortex: 650,
+    scout: 400, wrangler: 500, stomper: 550, whirl: 650,
+    bubbler: 350, banana: 400, boombox: 500, party: 550, quacker: 600, disco: 650,
+    inferno: 900, starbow: 900, kraken: 950, saturn: 1000,
+  },
+  skin: {
+    steel: 250, woodland: 250, desert: 250, arctic: 250, veteran: 300, carbon: 350, walnut: 350, tiger: 400, donut: 400, marble: 450, damascus: 450,
+    glacier: 500, dragon: 550, hive: 600, circuit: 600, chrome: 700, royal: 800, magma: 900, galaxy: 900,
+  },
+  outfit: { cowboy: 600, knight: 700, pumpkin: 700, ninja: 800, pirate: 900, astro: 900, cat: 900, dino: 1000, wizard: 1100, samurai: 1200, king: 1500 },
+};
+export const PACKS = {
+  small: { name: 'Handful', coins: 500, cents: 199 },
+  medium: { name: 'Bag', coins: 1400, cents: 499 },
+  large: { name: 'Chest', coins: 3200, cents: 999 },
+};
+export const EARN = { welcome: 200, tag: 5, botTag: 2, roundWin: 40, roundPlayed: 15, matchWin: 30, matchPlayed: 15, dailyCap: 400, daily: [50, 60, 70, 80, 90, 100, 150] };
+
+const CATALOG = { weapon: WEAPONS, skin: FINISHES, outfit: OUTFITS };
+export function priceOf(kind, id) {
+  if (!Object.hasOwn(CATALOG, kind) || typeof id !== 'string' || !Object.hasOwn(CATALOG[kind], id)) return null;
+  return PRICES[kind][id] ?? 0;
+}
+export const owns = (owned, kind, id) => priceOf(kind, id) === 0 || (priceOf(kind, id) !== null && !!owned?.includes(`${kind}:${id}`));
+
 export const DEFAULT_LOADOUT = ['pulse', 'ripper', 'longshot'];
 export const ZONES = { head: 1.6, body: 1, limb: 0.6 };
 
@@ -173,11 +232,10 @@ export function fullAmmo() {
   return Object.fromEntries(Object.entries(WEAPONS).map(([id, w]) => [id, w.mag]));
 }
 
-export function cleanLoadout(list) {
-  const picks = Array.isArray(list) ? [...new Set(list)].filter((id) => typeof id === 'string' && Object.hasOwn(WEAPONS, id)) : [];
+export function cleanLoadout(list, owned = []) {
+  const picks = Array.isArray(list) ? [...new Set(list)].filter((id) => owns(owned, 'weapon', id)) : [];
   return [...new Set([...picks, ...DEFAULT_LOADOUT])].slice(0, LOADOUT_SIZE);
 }
 
-export function cleanFinish(id) {
-  return typeof id === 'string' && Object.hasOwn(FINISHES, id) ? id : 'bone';
-}
+export const cleanFinish = (id, owned = []) => (owns(owned, 'skin', id) ? id : 'bone');
+export const cleanOutfit = (id, owned = []) => (owns(owned, 'outfit', id) ? id : 'unit');

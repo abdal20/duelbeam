@@ -41,6 +41,20 @@ const KINDS = {
     vertexShader: 'varying vec3 vN; varying vec3 vE; varying vec3 vP; void main() { vP = position; vec4 p = modelViewMatrix * instanceMatrix * vec4(position, 1.0); vN = normalize(mat3(modelViewMatrix * instanceMatrix) * normal); vE = normalize(-p.xyz); gl_Position = projectionMatrix * p; }',
     fragmentShader: 'varying vec3 vN; varying vec3 vE; varying vec3 vP; void main() { float f = 1.0 - abs(dot(normalize(vN), vE)); vec3 c = 0.55 + 0.45 * cos(6.28 * (f * 1.6 + vP.y * 0.25 + vec3(0.0, 0.33, 0.67))); float shine = smoothstep(0.93, 0.98, dot(normalize(vN), normalize(vec3(-0.5, 0.6, 0.6)))); gl_FragColor = vec4(c * (0.4 + f * 1.1) + shine * 2.0, 0.1 + pow(f, 2.2) * 0.85 + shine); }',
   })],
+  fire: () => [new THREE.IcosahedronGeometry(1, 2), new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending,
+    vertexShader: 'varying float vRim; varying float vHeat; void main() { vec4 p = modelViewMatrix * instanceMatrix * vec4(position * (1.0 + 0.18 * sin(position.x * 7.0 + position.y * 9.0)), 1.0); vRim = abs(dot(normalize(mat3(modelViewMatrix * instanceMatrix) * normal), normalize(-p.xyz))); vHeat = 1.0 - smoothstep(0.08, 0.5, length(instanceMatrix[0].xyz)); gl_Position = projectionMatrix * p; }',
+    fragmentShader: 'varying float vRim; varying float vHeat; void main() { vec3 c = mix(vec3(0.9, 0.12, 0.01), vec3(1.8, 0.95, 0.25), vHeat * vRim); gl_FragColor = vec4(c * vRim * vRim * (0.25 + vHeat * 0.6), 1.0); }',
+  })],
+  star: () => {
+    const outline = Array.from({ length: 10 }, (_, i) => new THREE.Vector2(Math.sin(i * 0.628) * (i % 2 ? 0.42 : 1), Math.cos(i * 0.628) * (i % 2 ? 0.42 : 1)));
+    return [new THREE.ExtrudeGeometry(new THREE.Shape(outline), { depth: 0.2, bevelSize: 0.08, bevelThickness: 0.12, bevelSegments: 1 }), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 2, 1), toneMapped: false })];
+  },
+  planet: () => {
+    const shape = new Shape().add(new THREE.SphereGeometry(0.6, 18, 14), undefined, 0xe0a864);
+    [[0.86, 0.09, 0xffe2b0], [1.08, 0.07, 0xd98f5a]].forEach(([r, t, color]) => shape.add(new THREE.TorusGeometry(r, t, 6, 36), new THREE.Matrix4().makeRotationX(1.2).multiply(at(0, 0, 0, 1, 1, 0.14)), color));
+    return [shape.build(), solid()];
+  },
   sound: () => [new THREE.TorusGeometry(1, 0.05, 6, 40), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.3, 0.85, 2.2), transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })],
   vortex: () => {
     const shape = new Shape().add(new THREE.IcosahedronGeometry(0.42, 3), undefined, 0x05030c);
@@ -118,6 +132,9 @@ export function sendFlying(flyers, fx, from, to) {
   else if (fx === 'confetti') for (let i = 0; i < 3; i += 1) flyers.launch('confetti', from, spread(1.2).lerp(from, far > 5 ? 1 - (3.5 + i * 0.8) / far : 0), { time: 0.55, size: 0.14, grow: 4.5, spin: 3 });
   else if (fx === 'bubble') for (let i = 0; i < 2; i += 1) flyers.launch('bubble', from, spread(0.7), { time: 0.3 + far * 0.035, size: 0.05 + Math.random() * 0.07, grow: 0.5, sag: 0.12 });
   else if (fx === 'sound') for (let i = 0; i < 2; i += 1) flyers.launch('sound', from, from.clone().lerp(to, Math.min(1, 9 / far)), { time: 0.32 + i * 0.1, size: 0.1, grow: 7 });
+  else if (fx === 'fire') for (let i = 0; i < 3; i += 1) flyers.launch('fire', from, spread(1.6).lerp(from, Math.max(0, 1 - (5 + Math.random() * 2) / far)), { time: 0.3 + Math.random() * 0.16, size: 0.055, grow: 7, spin: 5 });
+  else if (fx === 'star') flyers.launch('star', from, to, { time: 0.1 + far * 0.008, size: 0.13, spin: 7 });
+  else if (fx === 'planet') flyers.launch('planet', from, to, { time: 0.2 + far * 0.022, size: 0.17, grow: 0.6, spin: 3 });
   else if (fx === 'vortex') flyers.launch('vortex', from, to, { time: 0.2 + far * 0.02, size: 0.16, grow: 0.9, spin: 8 });
   else return false;
   return true;
