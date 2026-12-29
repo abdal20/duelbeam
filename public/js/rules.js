@@ -41,6 +41,22 @@ export const WEAPONS = {
     name: 'Spotter', blurb: 'Slow and strong. Use the 2× zoom.', color: 0xb58cff, classic: true,
     damage: 60, interval: 1500, mag: 5, reload: 2600, assist: 0.7, kick: 1.8, range: 1,
   },
+  scout: {
+    name: 'Scout', blurb: 'One careful shot at a time, at any distance.', color: 0x5dffa0, classic: true,
+    damage: 27, interval: 360, mag: 10, reload: 1900, assist: 0.8, kick: 0.9, range: 0.95,
+  },
+  wrangler: {
+    name: 'Wrangler', blurb: 'Old west lever blaster in wood and brass.', color: 0xffb02e, classic: true,
+    damage: 36, interval: 620, mag: 8, reload: 2300, assist: 0.9, kick: 1.2, range: 0.85,
+  },
+  stomper: {
+    name: 'Stomper', blurb: 'A big drum of wide blasts. Hold and walk forward.', color: 0xff7a3d, classic: true,
+    damage: 26, interval: 340, mag: 10, reload: 2700, auto: true, assist: 1.5, kick: 1, range: 0.25, falloff: true,
+  },
+  whirl: {
+    name: 'Whirl', blurb: 'Six spinning barrels and ninety blasts.', color: 0x7fd4ff, classic: true,
+    damage: 7, interval: 75, mag: 90, reload: 4200, auto: true, assist: 1, kick: 0.25, range: 0.5,
+  },
   pulse: {
     name: 'Pulse', blurb: 'Steady and accurate. Good at everything.', color: 0xd8ff3e,
     damage: 20, interval: 260, mag: 12, reload: 1100, assist: 1, kick: 0.6, range: 0.7,
@@ -81,6 +97,38 @@ export const WEAPONS = {
     name: 'Rail', blurb: 'Goes straight through shields.', color: 0x5dffa0,
     damage: 42, interval: 1250, mag: 3, reload: 2200, assist: 0.8, kick: 1.5, range: 0.95, pierce: true,
   },
+  prism: {
+    name: 'Prism', blurb: 'One thin beam that never wobbles.', color: 0xff6fb5,
+    damage: 6, interval: 70, mag: 45, reload: 1900, auto: true, assist: 0.85, kick: 0.08, range: 0.85,
+  },
+  vortex: {
+    name: 'Vortex', blurb: 'Throws a tiny storm. Whoever it touches slows down.', color: 0x9a7bff,
+    damage: 28, interval: 1000, mag: 4, reload: 2200, assist: 2.3, kick: 1.3, range: 0.6, flat: true, chill: true, fx: 'vortex',
+  },
+  bubbler: {
+    name: 'Bubbler', blurb: 'Hold for a stream of bubbles. Very hard to miss.', color: 0x8fe6ff, fun: true,
+    damage: 9, interval: 150, mag: 28, reload: 1500, auto: true, assist: 1.8, kick: 0.15, range: 0.4, flat: true, fx: 'bubble',
+  },
+  party: {
+    name: 'Party', blurb: 'A cannon full of confetti. Best at close range.', color: 0xff6fb5, fun: true,
+    damage: 46, interval: 820, mag: 4, reload: 1900, assist: 1.8, kick: 1.5, range: 0.2, falloff: true, fx: 'confetti',
+  },
+  quacker: {
+    name: 'Quacker', blurb: 'It is a duck. It shoots ducks.', color: 0xffd23e, fun: true,
+    damage: 24, interval: 300, mag: 12, reload: 1200, assist: 1.05, kick: 0.6, range: 0.6, fx: 'duck',
+  },
+  banana: {
+    name: 'Banana', blurb: 'Three slices with every pull. Full of energy.', color: 0xfff03e, fun: true,
+    damage: 12, interval: 150, mag: 21, reload: 1500, burst: 3, assist: 1.05, kick: 0.35, range: 0.7, fx: 'banana',
+  },
+  boombox: {
+    name: 'Boombox', blurb: 'Hits everyone close by with a wall of bass.', color: 0xb58cff, fun: true,
+    damage: 12, interval: 180, mag: 20, reload: 1700, auto: true, assist: 2.2, kick: 0.5, range: 0.25, falloff: true, fx: 'sound',
+  },
+  disco: {
+    name: 'Disco', blurb: 'A mirror ball that fires every color.', color: 0xff8ae0, fun: true,
+    damage: 9, interval: 100, mag: 35, reload: 1700, auto: true, assist: 1, kick: 0.25, range: 0.65, fx: 'rainbow',
+  },
 };
 
 export const FINISHES = {
@@ -90,6 +138,25 @@ export const FINISHES = {
   moss: { name: 'Moss', shell: 0x5d8a3c, trim: 0x20291c },
   gold: { name: 'Gold', shell: 0xe0a92f, trim: 0x33230f },
   night: { name: 'Grape', shell: 0x6a4fc0, trim: 0x241c40 },
+  carbon: { name: 'Carbon', shell: 0x17181c, trim: 0x8f979f, kind: 'carbon', b: 0x3c4048, rough: 0.22, metal: 0.35, wear: 0.3, bump: 0.0012 },
+  steel: { name: 'Steel', shell: 0xb9bec6, trim: 0x2b2f36, kind: 'brushed', rough: 0.34, metal: 1, wear: 0.5, bump: 0.0008 },
+  veteran: { name: 'Veteran', shell: 0x4d6a4a, trim: 0x34322e, kind: 'rust', b: 0x9b9c98, c: 0x7a3c1c, wear: 1, bump: 0.0022 },
+  woodland: { name: 'Woodland', shell: 0x5d6b38, trim: 0x25261f, kind: 'camo', b: 0x2f3b22, c: 0x7b5b38, rough: 0.72, metal: 0, wear: 0.7, bump: 0.0012 },
+  desert: { name: 'Desert', shell: 0xc9a878, trim: 0x4a3c2c, kind: 'pixels', b: 0xa27f52, c: 0xe8d6b0, rough: 0.72, metal: 0, wear: 0.7, bump: 0.001 },
+  arctic: { name: 'Arctic', shell: 0xdfe8ee, trim: 0x3c4652, kind: 'pixels', b: 0x9fb2c0, c: 0x64798a, rough: 0.6, metal: 0, wear: 0.6, bump: 0.001 },
+  walnut: { name: 'Walnut', shell: 0x7d431f, trim: 0xb98a3e, kind: 'wood', b: 0x3f2010, rough: 0.34, metal: 0, wear: 0, bump: 0.0009 },
+  damascus: { name: 'Damascus', shell: 0xc4cad2, trim: 0x23262c, kind: 'damascus', b: 0x5b626d, metal: 1, wear: 0.2, bump: 0.0008 },
+  marble: { name: 'Marble', shell: 0xf2efe9, trim: 0xc99a3c, kind: 'marble', b: 0x8e8f96, c: 0xffc65a, rough: 0.14, metal: 0, wear: 0 },
+  royal: { name: 'Royal', shell: 0xffbf47, trim: 0x2c0f1c, kind: 'royal', b: 0x6b3a10, rough: 0.2, metal: 1, wear: 0, bump: 0.0018 },
+  chrome: { name: 'Opal', shell: 0xf4f6ff, trim: 0x2a2c3c, kind: 'opal', b: 0xc8c8c8, metal: 1, wear: 0 },
+  tiger: { name: 'Tiger', shell: 0xf08a24, trim: 0x1c1512, kind: 'tiger', b: 0x120c0a, c: 0xffe6b8, rough: 0.5, metal: 0, wear: 0.2, bump: 0.0008 },
+  dragon: { name: 'Dragon', shell: 0x138a5a, trim: 0xb07a26, kind: 'scales', b: 0x04251a, c: 0x4be08c, wear: 0.2, bump: 0.0028 },
+  glacier: { name: 'Glacier', shell: 0xa8e2ff, trim: 0x24506e, kind: 'ice', b: 0x3c8ed0, c: 0x7fd8ff, metal: 0.1, wear: 0, bump: 0.0016 },
+  hive: { name: 'Hive', shell: 0x2a2c33, trim: 0x14151a, kind: 'hive', b: 0x141414, c: 0xffa81e, rough: 0.36, metal: 0.6, wear: 0.3, bump: 0.0016 },
+  circuit: { name: 'Circuit', shell: 0x0b3b30, trim: 0x20242c, kind: 'circuit', b: 0xd8a94a, c: 0x3dffb0, wear: 0.2, bump: 0.0012 },
+  magma: { name: 'Magma', shell: 0x2a211f, trim: 0x15100f, kind: 'magma', b: 0xff2a04, c: 0xffb02a, wear: 0, bump: 0.0036 },
+  galaxy: { name: 'Galaxy', shell: 0x0b0a2a, trim: 0x15132e, kind: 'galaxy', b: 0x6a2bd0, c: 0x1f9fe0, wear: 0 },
+  donut: { name: 'Donut', shell: 0xff7ab8, trim: 0x7a4a26, kind: 'sprinkles', b: 0xd9975a, metal: 0, wear: 0, bump: 0.0022 },
 };
 
 export const DEFAULT_LOADOUT = ['pulse', 'ripper', 'longshot'];

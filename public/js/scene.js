@@ -3,21 +3,31 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { WEAPONS, FINISHES } from './rules.js';
 import { Quality, settings } from './quality.js';
 import { surface, Shape } from './surfaces.js';
+import { coat, setSkin, tickSkins, paintSwatches } from './skins.js';
+import { toyBuilders, TOY_STRIPES } from './toys.js';
+import { Flyers, sendFlying } from './flyers.js';
 import { Post } from './post.js';
 
 const CORAL = 0xff5a47;
 const SKY = 0x7fd4ff;
 const FOV = 62;
 
-const shell = new THREE.MeshStandardMaterial({ roughness: 0.28, metalness: 0.45 });
-const trim = new THREE.MeshStandardMaterial({ roughness: 0.38, metalness: 0.75 });
-const rubber = new THREE.MeshStandardMaterial({ color: 0x18141d, roughness: 0.85, metalness: 0.05 });
-const steel = new THREE.MeshStandardMaterial({ color: 0xaeb4c2, roughness: 0.18, metalness: 1 });
-
-const black = new THREE.MeshStandardMaterial({ color: 0x3a3348, roughness: 0.55, metalness: 0.2 });
-const hole = new THREE.MeshBasicMaterial({ color: 0x120d19 });
+const shell = coat({ shell: 0xf4eee2 });
+const trim = coat({ shell: 0x4d3c63, rough: 0.36, metal: 0.8, wear: 1 });
+const rubber = coat({ shell: 0x18141d, kind: 'grip', rough: 0.85, metal: 0, wear: 0, bump: 0.0016 });
+const steel = coat({ shell: 0xb4bac6, kind: 'brushed', rough: 0.24, metal: 1, wear: 0, bump: 0.0005 });
+const black = coat({ shell: 0x2c2934, kind: 'grip', rough: 0.58, metal: 0.1, wear: 0.55, bump: 0.0007 });
+const brass = coat({ shell: 0xe2ab46, kind: 'brushed', rough: 0.26, metal: 1, wear: 0, bump: 0.0005 });
+const wood = coat({ shell: 0x7a3f1c, b: 0x3a1a0b, kind: 'wood', rough: 0.34, metal: 0, wear: 0, bump: 0.0009 });
+const hole = new THREE.MeshBasicMaterial({ color: 0x0a080d });
 const glass = new THREE.MeshStandardMaterial({ color: 0x4a2a6a, roughness: 0.04, metalness: 0.9 });
-const brass = new THREE.MeshStandardMaterial({ color: 0xffc23e, roughness: 0.4, metalness: 0.1 });
+const candies = new Map();
+const candy = (color) => {
+  if (!candies.has(color)) candies.set(color, new THREE.MeshStandardMaterial({ color, roughness: 0.24, metalness: 0 }));
+  return candies.get(color);
+};
+let coarse = false;
+const detail = (n) => (coarse ? Math.max(5, Math.round(n * 0.34)) : n);
 
 const light = (color) => new THREE.MeshBasicMaterial({ color, toneMapped: false });
 const additive = (color, opacity = 1) => new THREE.MeshBasicMaterial({
@@ -48,7 +58,7 @@ export function halo(color, size, opacity = 0.8) {
 function plate(points, depth, material, bevel = 0.012) {
   const shape = new THREE.Shape(points.map(([x, y]) => new THREE.Vector2(x, y)));
   const geometry = new THREE.ExtrudeGeometry(shape, {
-    depth, bevelEnabled: true, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 3,
+    depth, bevelEnabled: true, bevelSize: bevel, bevelThickness: bevel, bevelSegments: coarse ? 1 : 3,
   });
   geometry.translate(0, 0, -depth / 2);
   geometry.rotateY(Math.PI / 2);
@@ -56,33 +66,27 @@ function plate(points, depth, material, bevel = 0.012) {
 }
 
 function tube(radius, length, forward, y, material, { x = 0, end = radius, sides = 28 } = {}) {
-  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, end, length, sides), material);
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, end, length, detail(sides)), material);
   mesh.rotation.x = Math.PI / 2;
   mesh.position.set(x, y, -forward);
   return mesh;
 }
 
 function hoop(radius, thickness, forward, y, material) {
-  const mesh = new THREE.Mesh(new THREE.TorusGeometry(radius, thickness, 10, 32), material);
+  const mesh = new THREE.Mesh(new THREE.TorusGeometry(radius, thickness, detail(10), detail(32)), material);
   mesh.position.set(0, y, -forward);
   return mesh;
 }
 
 function orb(radius, forward, y, material, x = 0) {
-  const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 24, 18), material);
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, detail(24), detail(18)), material);
   mesh.position.set(x, y, -forward);
   return mesh;
 }
 
 const both = (offset, make) => [make(-offset), make(offset)];
-const GRIP = [[-0.02, 0.01], [0.1, 0.01], [0.075, -0.1], [0.05, -0.27], [-0.09, -0.27], [-0.05, -0.12]];
 
-const common = () => [
-  plate(GRIP, 0.058, rubber),
-  ...[-0.09, -0.14, -0.19].map((y) => plate([[-0.07 + (y + 0.19) * 0.3, y], [0.05 + (y + 0.19) * 0.25, y], [0.047 + (y + 0.19) * 0.25, y - 0.02], [-0.077 + (y + 0.19) * 0.3, y - 0.02]], 0.07, trim, 0.003)),
-  plate([[0.1, -0.005], [0.22, -0.005], [0.21, -0.1], [0.09, -0.1], [0.095, -0.085], [0.195, -0.085], [0.203, -0.02], [0.1, -0.02]], 0.018, trim, 0.003),
-  plate([[0.13, -0.01], [0.15, -0.01], [0.135, -0.07], [0.12, -0.065]], 0.014, steel, 0.002),
-];
+const common = () => [...rifleGrip(rubber), ...guard(0.045, 0.015)];
 
 const box = (x0, x1, y0, y1, depth, material, bevel = 0.004) => plate([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], depth, material, bevel);
 
@@ -125,12 +129,13 @@ const flashHider = (x, y, r = 0.02) => [
 ];
 
 const STRIPES = {
+  ...TOY_STRIPES,
   sidearm: [0.02, 0.28, 0.108, 0.069], magnum: [0.28, 0.56, 0.12, 0.06], smg: [-0.14, 0.32, 0.118, 0.076], carbine: [-0.08, 0.27, 0.09, 0.07],
   bullpup: [-0.24, 0.28, 0.106, 0.086], heavy: [-0.13, 0.08, 0.1, 0.094], pump: [-0.1, 0.02, 0.1, 0.074], marksman: [0.2, 0.54, 0.075, 0.076],
 };
 const tagParts = (id, e, muzzle, y) => {
   const [from, to, at, depth] = STRIPES[id];
-  return [box(from, to, at, at + 0.014, depth, e, 0.001), tube(0.034, 0.055, muzzle - 0.035, y, light(0xff7a1a)), tube(0.024, 0.058, muzzle - 0.033, y, e)];
+  return [...(to > from ? [box(from, to, at, at + 0.014, depth, e, 0.001)] : []), tube(0.034, 0.055, muzzle - 0.035, y, light(0xff7a1a)), tube(0.024, 0.058, muzzle - 0.033, y, e)];
 };
 
 const BLASTERS = {
@@ -393,6 +398,53 @@ const BLASTERS = {
   }),
 };
 
+Object.assign(BLASTERS, toyBuilders({ plate, tube, hoop, orb, box, rail, ribs, guard, rifleGrip, both, grouped, flashHider, shell, trim, black, rubber, steel, brass, glass, hole, wood, candy, light, detail }));
+
+function assemble(id, energy) {
+  const made = BLASTERS[id](energy);
+  const group = new THREE.Group();
+  const moving = [made.slide, made.mag, made.spinner].filter(Boolean);
+  group.add(...(made.own ? tagParts(id, energy, made.muzzle, made.y) : common()), ...made.parts, ...moving);
+  if (made.tip) group.add(hoop(made.tip, 0.012, made.muzzle - 0.012, made.y, light(0xff7a1a)));
+  return { ...made, group, moving };
+}
+
+const carried = new Map();
+export function carriedShape(id) {
+  if (carried.has(id)) return carried.get(id);
+  coarse = true;
+  const energy = light(WEAPONS[id].color);
+  const { group, muzzle, y } = assemble(id, energy);
+  coarse = false;
+  const shape = new Shape();
+  const parts = [];
+  const each = new THREE.Matrix4();
+  const known = new Map([[shell, 0], [trim, 1], [black, 2], [rubber, 2], [hole, 2]]);
+  group.updateMatrixWorld(true);
+  group.traverse((node) => {
+    if (!node.isMesh) return;
+    const { material, geometry } = node;
+    const color = material.userData.skin?.skinA.value ?? material.color;
+    const part = known.get(material) ?? (material.isMeshBasicMaterial ? 7 : [steel, brass].includes(material) || material.metalness > 0.8 ? 5 : 6);
+    const before = shape.position.length;
+    if (node.isInstancedMesh) {
+      for (let i = 0; i < node.count; i += 2) {
+        node.getMatrixAt(i, each);
+        shape.add(geometry, each.premultiply(node.matrixWorld), color);
+      }
+    } else shape.add(geometry, node.matrixWorld, color);
+    for (let i = before; i < shape.position.length; i += 3) parts.push(part);
+    geometry.dispose();
+  });
+  const built = shape.build();
+  built.setAttribute('tone', built.attributes.color);
+  built.setAttribute('part', new THREE.Float32BufferAttribute(parts, 1));
+  for (const name of ['color', 'lift', 'uv']) built.deleteAttribute(name);
+  const result = { geometry: built, muzzle, y };
+  carried.set(id, result);
+  return result;
+}
+
 export class Sparks {
   constructor(parent, count, size) {
     this.count = count;
@@ -459,10 +511,10 @@ function fuse(group, keep = []) {
       if (node.isInstancedMesh) {
         for (let i = 0; i < node.count; i += 1) {
           node.getMatrixAt(i, each);
-          shape.add(node.geometry, each.premultiply(local));
+          shape.add(node.geometry, each.premultiply(local), 0xffffff, 1, 0);
         }
         node.dispose();
-      } else shape.add(node.geometry, local);
+      } else shape.add(node.geometry, local, 0xffffff, 1, node.geometry.type === 'ExtrudeGeometry' ? 1 : 0);
       node.geometry.dispose();
     }
     node.children.forEach(gather);
@@ -471,6 +523,7 @@ function fuse(group, keep = []) {
   [...group.children].forEach((child) => { if (!keep.includes(child) && !child.isSprite) child.removeFromParent(); });
   for (const [material, shape] of shapes) {
     const geometry = shape.build();
+    geometry.setAttribute('edge', geometry.attributes.lift);
     geometry.deleteAttribute('color');
     geometry.deleteAttribute('lift');
     group.add(new THREE.Mesh(geometry, material));
@@ -499,8 +552,8 @@ export class Scene {
     maker.dispose();
     for (const scene of [this.world, this.hand]) {
       scene.environment = environment;
-      scene.environmentIntensity = 0.75;
-      const key = new THREE.DirectionalLight(0xfff0d6, 2.6);
+      scene.environmentIntensity = 0.6;
+      const key = new THREE.DirectionalLight(0xfff0d6, 2);
       key.position.set(-2, 4, 3);
       const rim = new THREE.DirectionalLight(0x9fb8ff, 1.6);
       rim.position.set(3, 1, -2);
@@ -510,30 +563,15 @@ export class Scene {
 
     const worn = surface('worn', 256, 4);
     for (const map of [worn.packed, worn.normal]) map.repeat.setScalar(2);
-    for (const material of [shell, trim, steel, black]) {
+    for (const material of [shell, trim, steel, black, brass]) {
       material.roughnessMap = worn.packed;
       material.normalMap = worn.normal;
-      material.normalScale.setScalar(0.2);
+      material.normalScale.setScalar(0.12);
     }
     this.gun = new THREE.Group();
     this.hand.add(this.gun);
     this.blasters = {};
-    for (const [id, build] of Object.entries(BLASTERS)) {
-      const energy = light(WEAPONS[id].color);
-      const { parts, muzzle, y, own, slide, mag, spinner, travel = 0.075 } = build(energy);
-      const group = new THREE.Group();
-      group.add(...(own ? tagParts(id, energy, muzzle, y) : common()), ...parts, ...[slide, mag, spinner].filter(Boolean));
-      const moving = [slide, mag, spinner].filter(Boolean);
-      moving.forEach((part) => fuse(part));
-      fuse(group, moving);
-      const bloom = halo(WEAPONS[id].color, 0.3, 0.5);
-      bloom.position.set(0, y, -muzzle);
-      group.add(bloom);
-      group.visible = false;
-      this.gun.add(group);
-      const size = new THREE.Box3().setFromObject(group);
-      this.blasters[id] = { group, muzzle, y, energy, bloom, slide, mag, spinner, travel, middle: (size.min.z + size.max.z) / 2 + 0.05, length: size.max.z - size.min.z };
-    }
+    this.flyers = new Flyers(this.hand, 14);
     this.muzzle = new THREE.Object3D();
     this.gun.add(this.muzzle);
     this.flare = halo(0xffffff, 0.4, 0);
@@ -682,10 +720,10 @@ export class Scene {
     for (const { scene, key, rim } of this.lights) {
       const world = scene === this.world;
       scene.environment = built?.environment ?? this.studio;
-      scene.environmentIntensity = built ? built.theme.ambient * (world ? 1 : 1.25) : 0.75;
+      scene.environmentIntensity = built ? built.theme.ambient * (world ? 1 : 1.25) : 0.6;
       key.visible = rim.visible = !built || !world;
       key.color.setHex(built?.theme.sunColor ?? 0xfff0d6);
-      key.intensity = built ? Math.min(3.4, built.theme.sunPower * 0.9) : 2.6;
+      key.intensity = built ? Math.min(3.4, built.theme.sunPower * 0.9) : 2;
     }
     this.renderer.toneMappingExposure = built ? built.theme.exposure : 1.15;
     this.resize();
@@ -727,21 +765,46 @@ export class Scene {
   }
 
   setFinish(id) {
-    shell.color.setHex(FINISHES[id].shell);
-    trim.color.setHex(FINISHES[id].trim);
+    setSkin(shell.userData.skin, FINISHES[id]);
+    trim.userData.skin.skinA.value.setHex(FINISHES[id].trim);
+  }
+
+  swatches() {
+    this.samples ??= paintSwatches(this.renderer, this.studio, FINISHES);
+    return this.samples;
+  }
+
+  blaster(id) {
+    if (this.blasters[id]) return this.blasters[id];
+    const energy = light(WEAPONS[id].color);
+    const { group, moving, muzzle, y, slide, mag, spinner, travel = 0.075, manual, pace = 5.2, always } = assemble(id, energy);
+    moving.forEach((part) => fuse(part));
+    fuse(group, moving);
+    const bloom = halo(WEAPONS[id].color, 0.3, 0.5);
+    bloom.position.set(0, y, -muzzle);
+    group.add(bloom);
+    const size = new THREE.Box3();
+    group.children.forEach((child) => { if (child !== bloom) size.expandByObject(child); });
+    this.gun.add(group);
+    const [from, to] = [size.min.z, size.max.z];
+    this.blasters[id] = { group, muzzle, y, energy, bloom, slide, mag, spinner, travel, manual, pace, always, speed: 0, middle: (from + to) / 2 + 0.05, length: to - from };
+    return this.blasters[id];
   }
 
   setWeapon(id) {
     this.weapon = id;
     const color = WEAPONS[id].color;
+    this.blaster(id);
     for (const [key, b] of Object.entries(this.blasters)) b.group.visible = key === id;
     this.muzzle.position.set(0, this.blasters[id].y, -this.blasters[id].muzzle);
     for (const part of [this.flare, this.star, this.ball, this.cone, this.pool, ...this.rings]) part.material.color.setHex(color);
     this.lower = 1;
   }
 
-  shoot(hit) {
-    const { kick, color, flat, falloff } = WEAPONS[this.weapon];
+  shoot(hit, reach = 14) {
+    const { kick, flat, falloff, fx } = WEAPONS[this.weapon];
+    let { color } = WEAPONS[this.weapon];
+    if (fx === 'rainbow') color = new THREE.Color().setHSL((performance.now() / 700) % 1, 1, 0.6).getHex();
     this.sinceShot = 0;
     this.kick = Math.min(1.6, this.kick + kick);
     this.heat = 1;
@@ -756,6 +819,7 @@ export class Scene {
     }
     this.handSparks.emit(from, 8 + kick * 8, color, 0.9, ahead, 0.7);
     if (hit) this.handSparks.emit(new THREE.Vector3(0, 0, -2.4), 16, color, 1.1);
+    if (sendFlying(this.flyers, fx, from, new THREE.Vector3(0, 0, -Math.max(2.5, Math.min(16, reach))))) return;
     if (flat) {
       this.ballFrom = from;
       this.ballTime = 0;
@@ -795,11 +859,15 @@ export class Scene {
     this.arcLife = Math.max(0, (this.arcLife ?? 0) - dt * 9);
     this.arc.visible = this.arc2.visible = this.arcLife > 0;
     this.arc.material.opacity = this.arc2.material.opacity = this.arcLife;
-    const manual = this.weapon === 'pump' || this.weapon === 'marksman';
+    const manual = blaster.manual || this.weapon === 'pump' || this.weapon === 'marksman';
     const cycle = manual ? THREE.MathUtils.clamp((this.sinceShot - 0.22) / 0.42, 0, 1) : THREE.MathUtils.clamp(this.sinceShot / 0.11, 0, 1);
     if (blaster.slide) blaster.slide.position.z = Math.sin(cycle * Math.PI) * blaster.travel;
     if (blaster.mag) blaster.mag.position.y = -Math.max(0, this.lower - 0.15) * 0.55;
-    if (blaster.spinner) blaster.spinner.rotation.z += ((this.sinceShot < 0.2 ? 1 : 0) + this.lower * 1.4) * dt * 5.2;
+    if (blaster.spinner) {
+      const wanted = blaster.always ? 0.5 + this.heat * 2 : (this.sinceShot < 0.2 ? 1 : 0) + (blaster.pace > 20 ? 0 : this.lower * 1.4);
+      blaster.speed += (wanted - blaster.speed) * Math.min(1, dt * (blaster.pace > 20 ? 5 : 30));
+      blaster.spinner.rotation.z += blaster.speed * dt * blaster.pace;
+    }
   }
 
   render(time, dt, reloading, over) {
@@ -830,6 +898,8 @@ export class Scene {
       }
     }
     this.moveParts(blaster, dt);
+    this.flyers.update(dt);
+    tickSkins(time % 600);
     const pulse = 0.82 + Math.sin(time * (over ? 22 : 4)) * 0.18;
     blaster.energy.color.setHex(over ? 0xffffff : WEAPONS[this.weapon].color).multiplyScalar(pulse + this.heat * 0.6);
     blaster.bloom.material.opacity = (over ? 0.9 : 0.4) * pulse;
@@ -839,7 +909,7 @@ export class Scene {
     if (staged) {
       const wide = this.aspect > 0.95;
       const depth = wide ? -2.5 : -2.3;
-      const size = Math.min(1, (wide ? 1.35 : 0.72) / blaster.length) * (wide ? 1.35 : mode === 'armory' ? (this.aspect > 0.52 ? 0.72 : 0.92) : 1);
+      const size = Math.min(0.84, (wide ? 1.35 : 0.72) / blaster.length) * (wide ? 1.35 : mode === 'armory' ? (this.aspect > 0.52 ? 0.72 : 0.92) : 1);
       const x = wide ? this.aspect * 0.42 : 0;
       const y = wide ? 0.05 : mode === 'armory' ? (this.aspect > 0.52 ? 0.62 : 0.52) : 0.17;
       const angle = 1.85 + this.spin + (mode === 'armory' ? time * 0.45 : Math.sin(time * 0.5) * 0.45);

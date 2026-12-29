@@ -296,11 +296,23 @@ export class Effects {
     this.fade = fade;
   }
 
-  impact(spot, color, power = 1) {
+  impact(spot, color, power = 1, fx = null) {
     const [x, y, z] = spot.p;
     const n = new THREE.Vector3(...spot.n);
     const kind = soundOf(this.map.id, spot.kind);
     const at = new THREE.Vector3(x, y, z).addScaledVector(n, 0.04);
+    const soft = { confetti: [0xff6fb0, 0xffcf1e, 0x36b6f0, 0x46c96a, 0x8a5cff], banana: [0xffcf1e, 0xfff3dc], duck: [0xffcf1e, 0xff7a14] }[fx];
+    if (soft) {
+      const count = fx === 'confetti' ? 4 : 3;
+      for (let i = 0; i < count; i += 1) this.plates.add(at.x, at.y, at.z, n.x * 1.6 + (Math.random() - 0.5) * 2, 1.2 + Math.random() * 2, n.z * 1.6 + (Math.random() - 0.5) * 2, 0.045, 1.8, soft[Math.floor(Math.random() * soft.length)]);
+      this.props.shove(x, z, y, 1.6, 0.55);
+      return kind;
+    }
+    if (['bubble', 'sound'].includes(fx)) {
+      this.scene.worldSparks.emit(at, 5, color, 0.7);
+      this.props.shove(x, z, y, 3, 0.8);
+      return kind;
+    }
     this.marks.add(spot.p, spot.n, 0.16 + power * 0.14, color);
     this.scene.worldSparks.emit(at, kind === 'metal' ? 9 : 4, kind === 'metal' ? 0xffc070 : color, kind === 'metal' ? 2 : 1.1, n, 0.8);
     this.scene.worldSparks.emit(at, 3, color, 0.8, n, 0.7);

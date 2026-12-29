@@ -26,6 +26,10 @@ function limb(ctx, a, b, wide, narrow, colors) {
   shape(ctx, [at(0.12, -wide * 0.7), at(0.22, -wide), at(0.72, -narrow), at(0.86, -narrow * 0.5), at(0.86, narrow * 0.5), at(0.72, narrow), at(0.22, wide), at(0.12, wide * 0.7)]);
   ctx.fillStyle = fill;
   ctx.fill();
+  if (colors.skin) {
+    ctx.fillStyle = colors.skin;
+    ctx.fill();
+  }
   ctx.strokeStyle = colors.trim;
   ctx.stroke();
   const s1 = at(0.28, 0);
@@ -38,7 +42,7 @@ function limb(ctx, a, b, wide, narrow, colors) {
 }
 
 export function drawArmor(ctx, p, scale, finish, glow, health, time) {
-  const colors = { shell: hex(finish.shell), trim: hex(finish.trim), glow };
+  const colors = { shell: hex(finish.shell), trim: hex(finish.trim), glow, skin: finish.skin };
   const seen = (...ids) => ids.every((i) => p[i].v > 0.5);
   ctx.save();
   ctx.lineJoin = 'round';
@@ -70,6 +74,10 @@ export function drawArmor(ctx, p, scale, finish, glow, health, time) {
   ctx.globalAlpha = 0.82;
   ctx.fillStyle = plateFill;
   ctx.fill();
+  if (colors.skin) {
+    ctx.fillStyle = colors.skin;
+    ctx.fill();
+  }
   ctx.globalAlpha = 0.95;
   ctx.strokeStyle = colors.trim;
   ctx.stroke();

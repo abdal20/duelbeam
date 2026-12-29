@@ -1,9 +1,11 @@
-import { THREE } from './scene.js';
+import { THREE, carriedShape } from './scene.js';
+import { SKIN, skinUniforms, setSkin } from './skins.js';
 import { Shape } from './surfaces.js';
 import { FINISHES, MAX_HP } from './rules.js';
 import { groundAt } from './world-map.js';
 
-const PART = { shell: 0, trim: 1, dark: 2, light: 3, muzzle: 4 };
+const PART = { shell: 0, trim: 1, dark: 2, light: 3 };
+const CARRY = 0.86;
 const BONES = ['hips', 'chest', 'head', 'gun', 'armL', 'armR', 'foreL', 'foreR', 'thighL', 'thighR', 'shinL', 'shinR', 'footL', 'footR'];
 const THIGH = 0.43;
 const SHIN = 0.42;
@@ -83,15 +85,6 @@ function buildBody() {
     add(`foot${side}`, 'trim', block(0.105, 0.05, 0.09, 0.02), place(0, -0.032, -0.16));
     add(`foot${side}`, 'dark', block(0.122, 0.022, 0.29, 0.008), place(0, -0.062, -0.055));
   }
-  add('gun', 'shell', block(0.065, 0.1, 0.4, 0.016), place(0, 0, -0.02));
-  add('gun', 'dark', block(0.05, 0.13, 0.055, 0.014), place(0, -0.09, 0.1, 1, 1, 1, 0.25));
-  add('gun', 'dark', block(0.045, 0.14, 0.07, 0.012), place(0, -0.09, -0.06, 1, 1, 1, -0.12));
-  add('gun', 'trim', block(0.05, 0.085, 0.17, 0.016), place(0, -0.005, 0.25));
-  add('gun', 'trim', block(0.034, 0.024, 0.32, 0.006), place(0, 0.062, -0.03));
-  add('gun', 'dark', pipe(0.022, 0.022, 0.09), place(0, 0.098, 0.02, 1, 1, 1, Math.PI / 2));
-  add('gun', 'light', block(0.068, 0.018, 0.2, 0.004), place(0, 0.012, -0.06));
-  add('gun', 'dark', pipe(0.02, 0.02, 0.24), place(0, 0.012, -0.32, 1, 1, 1, Math.PI / 2));
-  add('gun', 'muzzle', pipe(0.03, 0.03, 0.05), place(0, 0.012, -0.43, 1, 1, 1, Math.PI / 2));
   const geometry = shape.build();
   geometry.deleteAttribute('color');
   geometry.deleteAttribute('lift');
@@ -150,31 +143,41 @@ function nameTag() {
   return sprite;
 }
 
-function armorMaterial(look, uniforms) {
-  const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 1 });
-  Object.assign(uniforms, {
+function armorUniforms(look) {
+  const uniforms = skinUniforms();
+  setSkin(uniforms, look, 0.55);
+  return Object.assign(uniforms, {
     shellColor: { value: new THREE.Color(look.shell) }, trimColor: { value: new THREE.Color(look.trim) }, lightColor: { value: new THREE.Color(0x7fd4ff) },
     flash: { value: 0 }, rise: { value: 1 },
   });
+}
+
+function armorMaterial(uniforms) {
+  const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 1 });
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
-    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute float part;\nvarying float vPart;\nvarying vec3 vRaw;\nvarying float vHigh;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvPart = part;\nvRaw = position;').replace('#include <project_vertex>', '#include <project_vertex>\nvHigh = transformed.y;');
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute float part;\nattribute vec3 tone;\nvarying vec3 vTone;\nvarying vec3 vSkinP;\nvarying vec3 vSkinN;\nvarying float vEdge;\nvarying float vPart;\nvarying vec3 vRaw;\nvarying float vHigh;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvPart = part;\nvTone = tone;\nvSkinP = position;\nvSkinN = normal;\nvEdge = 0.0;\nvRaw = position;').replace('#include <project_vertex>', '#include <project_vertex>\nvHigh = transformed.y;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
         uniform vec3 shellColor; uniform vec3 trimColor; uniform vec3 lightColor; uniform float flash; uniform float rise;
-        varying float vPart; varying vec3 vRaw; varying float vHigh;
+        varying vec3 vTone; varying float vPart; varying vec3 vRaw;
+        ${SKIN} varying float vHigh;
         float speck(vec3 p) { return fract(sin(dot(floor(p), vec3(12.99, 78.23, 37.72))) * 43758.55); }`)
       .replace('#include <map_fragment>', `
         int kind = int(vPart + 0.5);
         float edgeOn = rise * 2.1 - vHigh + speck(vRaw * 60.0) * 0.16;
         if (rise < 1.0 && edgeOn < 0.0) discard;
         float wear = speck(vRaw * 34.0) * 0.5 + speck(vRaw * 90.0 + 3.0) * 0.5;
-        diffuseColor.rgb = kind == 0 ? shellColor * (0.86 + wear * 0.14) : kind == 1 ? trimColor * (0.8 + wear * 0.2) : vec3(0.045, 0.04, 0.05) + wear * 0.012;`)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = (kind == 0 ? 0.32 : kind == 1 ? 0.4 : 0.55) + wear * 0.14;')
-      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = kind == 0 ? 0.25 : kind == 1 ? 0.75 : 0.4;')
+        skinGlow = vec3(0.0); skinHigh = 0.0;
+        if (kind == 0) readSkin(saturate(dot(normalize(vNormal), normalize(vViewPosition))));
+        diffuseColor.rgb = kind == 0 ? skinColor : kind > 4 ? vTone : kind == 1 ? trimColor * (0.8 + wear * 0.2) : vec3(0.045, 0.04, 0.05) + wear * 0.012;`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = kind == 0 ? skinRough + wear * 0.05 : (kind == 1 ? 0.4 : kind == 5 ? 0.22 : kind == 6 ? 0.28 : 0.55) + wear * 0.14;')
+      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = kind == 0 ? skinMetal : kind == 1 ? 0.75 : kind == 5 ? 1.0 : kind == 6 ? 0.0 : 0.4;')
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nif (kind == 0) normal = skinBump(normal, -vViewPosition);')
       .replace('#include <emissivemap_fragment>', `
         if (kind == 3) totalEmissiveRadiance += lightColor * 2.6;
-        if (kind == 4) totalEmissiveRadiance += vec3(1.0, 0.28, 0.03) * 1.8;
+        if (kind == 7) totalEmissiveRadiance += vTone * 1.5;
+        totalEmissiveRadiance += skinGlow;
         float rim = pow(1.0 - saturate(dot(normalize(vNormal), normalize(vViewPosition))), 2.5);
         totalEmissiveRadiance += (shellColor * 0.5 + 0.35) * rim * 0.55 + (kind == 0 ? shellColor * 0.07 : vec3(0.0));
         totalEmissiveRadiance += vec3(1.0, 0.75, 0.6) * flash * (0.12 + rim * 1.6);
@@ -198,14 +201,17 @@ function bubbleMaterial() {
 export function makeFighter(finish) {
   bodyShape ??= buildBody();
   const look = FINISHES[finish] ?? FINISHES.bone;
-  const uniforms = {};
+  const uniforms = armorUniforms(look);
   const bones = Object.fromEntries(BONES.map((name) => [name, new THREE.Bone()]));
   const list = Object.values(bones);
-  const mesh = new THREE.SkinnedMesh(bodyShape, armorMaterial(look, uniforms));
+  const mesh = new THREE.SkinnedMesh(bodyShape, armorMaterial(uniforms));
   mesh.add(...list);
   mesh.bind(new THREE.Skeleton(list, list.map(() => new THREE.Matrix4())), new THREE.Matrix4());
   mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.95, 0), 1.5);
   mesh.castShadow = mesh.receiveShadow = true;
+  const carry = new THREE.Mesh(carriedShape('pulse').geometry, armorMaterial({ ...uniforms, skinScale: { value: 1 } }));
+  carry.scale.setScalar(CARRY);
+  carry.castShadow = true;
   const group = new THREE.Group();
   const shadow = new THREE.Mesh(shadowShape, new THREE.MeshBasicMaterial({ color: 0, map: shadowMap, transparent: true, opacity: 0.6, depthWrite: false }));
   shadow.renderOrder = 1;
@@ -216,11 +222,21 @@ export function makeFighter(finish) {
   bubble.scale.set(0.66, 1.08, 0.66);
   bubble.renderOrder = 5;
   const tag = nameTag();
-  group.add(mesh, shadow, ring, bubble, tag);
+  group.add(mesh, carry, shadow, ring, bubble, tag);
   return {
+    carry, holding: null, tip: new THREE.Vector3(0, 0, -0.5), reach: 0.12,
     group, mesh, bones, uniforms, shadow, ring, bubble, tag, look, phase: Math.random(), vx: 0, vz: 0, spin: 0, land: 0, fall: 0, air: 0, kick: 0, twist: 0, lean: 0, side: 0, planted: [true, true], lift: [0, 0],
     feet: [new THREE.Vector3(-0.13, ANKLE, 0), new THREE.Vector3(0.13, ANKLE, 0)],
   };
+}
+
+export function arm(model, id) {
+  if (model.holding === id) return;
+  model.holding = id;
+  const { geometry, muzzle, y } = carriedShape(id);
+  model.carry.geometry = geometry;
+  model.tip.set(0, y * CARRY, 0.1 - muzzle * CARRY);
+  model.reach = Math.min(0.2, Math.max(-0.05, muzzle * 0.36 - 0.13));
 }
 
 export function dropFighter({ group, tag, mesh }) {
@@ -364,11 +380,13 @@ export function poseFighter(model, map, { x, y, z, yaw, pitch }, time, dt, id, e
   const pivot = V[8].set(0.02, 0.27, 0).applyQuaternion(bones.chest.quaternion).add(chest);
   const gun = bones.gun.position.set(0.1, -0.03 + Math.sin(wave) * 0.008 * moving, -0.36 + model.kick * 0.06).applyQuaternion(tilt).add(pivot);
   bones.gun.quaternion.copy(tilt);
+  model.carry.quaternion.copy(tilt);
+  model.carry.position.copy(V[2].set(0, 0, 0.1).applyQuaternion(tilt).add(gun));
   for (let i = 0; i < 2; i += 1) {
     const sign = i ? 1 : -1;
     const side = i ? 'R' : 'L';
     const shoulder = V[9].set(sign * 0.232, 0.29, 0).applyQuaternion(bones.chest.quaternion).add(chest);
-    const hand = V[10].set(sign * 0.012, i ? -0.06 : -0.045, i ? 0.11 : -0.12).applyQuaternion(tilt).add(gun);
+    const hand = V[10].set(sign * 0.012, i ? -0.06 : -0.045, i ? 0.11 : -model.reach).applyQuaternion(tilt).add(gun);
     const elbow = bend(shoulder, hand, ARM, FORE + 0.02, V[11].set(sign * 0.75, -1, 0.35), V[6]);
     hang(bones[`arm${side}`], shoulder, elbow, BACK);
     hang(bones[`fore${side}`], elbow, hand, BACK);

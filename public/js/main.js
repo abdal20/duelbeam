@@ -58,6 +58,7 @@ let streak = 0;
 let trackerFailed = false;
 let armoryFrom = 'home';
 let viewed = 'pulse';
+let shelf = 'classic';
 let loadout = cleanLoadout((store.get('loadout') ?? 'carbine,pump,pulse').split(','));
 let finish = cleanFinish(store.get('finish'));
 const me = {};
@@ -603,7 +604,7 @@ function fire(fromBurst = false) {
   me.burstAt = now + 65;
   me.ammo[id] -= 1;
   const target = aimedZone(weapon.assist);
-  scene.shoot(!!target);
+  scene.shoot(!!target, mode === 'world' ? world.reach() : 12);
   play(id, 1, mode === 'world' ? 'room' : null);
   buzz(12);
   streak = target ? streak + 1 : 0;
@@ -666,10 +667,12 @@ function drawQr(code) {
 function openArmory() {
   armoryFrom = document.body.dataset.screen;
   viewed = loadout[0];
+  shelf = shelfOf(viewed);
   show('armory');
   renderArmory();
 }
 
+const shelfOf = (id) => (WEAPONS[id].classic ? 'classic' : WEAPONS[id].fun ? 'fun' : 'exotic');
 function renderArmory() {
   const weapon = WEAPONS[viewed];
   const shots = weapon.burst ?? 1;
@@ -693,17 +696,28 @@ function renderArmory() {
   }
   Object.values(stats).forEach((value, i) => { $('stats').querySelectorAll('i')[i].style.transform = `scaleX(${Math.min(1, value)})`; });
   $('stats').querySelectorAll('dd').forEach((bar, i) => bar.setAttribute('aria-label', `${Math.round(Math.min(1, Object.values(stats)[i]) * 100)}%`));
-  const classic = !!weapon.classic;
-  $('guns').classList.toggle('many', !classic);
-  for (const button of $('kinds').children) button.setAttribute('aria-pressed', !!button.dataset.classic === classic);
+  const skins = shelf === 'skins';
+  $('armory').classList.toggle('skins', skins);
+  $('guns').classList.toggle('many', shelf === 'exotic');
+  $('guns').classList.toggle('few', shelf === 'fun');
+  for (const button of $('kinds').children) button.setAttribute('aria-pressed', button.dataset.kind === shelf);
   for (const button of $('guns').children) {
-    button.hidden = !!WEAPONS[button.dataset.id].classic !== classic;
+    button.hidden = shelfOf(button.dataset.id) !== shelf;
     const slot = loadout.indexOf(button.dataset.id);
     button.setAttribute('aria-pressed', button.dataset.id === viewed);
     if (slot < 0) button.removeAttribute('data-slot');
     else button.dataset.slot = slot + 1;
   }
-  for (const button of $('finishes').children) button.setAttribute('aria-pressed', button.dataset.id === finish);
+  if (skins) {
+    $('gunName').textContent = FINISHES[finish].name;
+    $('gunName').style.color = '';
+    $('gunBlurb').textContent = 'Goes on your blasters and robot armor. Fun ones keep their own colors.';
+    const samples = scene.swatches();
+    for (const button of $('finishes').children) {
+      button.setAttribute('aria-pressed', button.dataset.id === finish);
+      if (!button.firstChild) button.append(samples[button.dataset.id]);
+    }
+  }
   const slot = loadout.indexOf(viewed);
   $('equip').disabled = slot >= 0;
   $('equip').textContent = slot >= 0 ? `In slot ${slot + 1}` : `Swap in for ${WEAPONS[loadout[0]].name}`;
@@ -722,19 +736,19 @@ function buildArmory() {
     button.type = 'button';
     button.dataset.id = id;
     button.setAttribute('aria-label', look.name);
-    button.style.setProperty('--a', css(look.shell));
-    button.style.setProperty('--b', css(look.trim));
     button.onclick = () => {
       finish = id;
       store.set('finish', id);
       scene.setFinish(id);
+      play('swap');
       renderArmory();
     };
     $('finishes').append(button);
   }
   for (const button of $('kinds').children) {
     button.onclick = () => {
-      viewed = Object.keys(WEAPONS).find((id) => !!WEAPONS[id].classic === !!button.dataset.classic);
+      shelf = button.dataset.kind;
+      if (shelf !== 'skins') viewed = Object.keys(WEAPONS).find((id) => shelfOf(id) === shelf);
       play('swap');
       renderArmory();
     };
@@ -793,6 +807,19 @@ function useFlash() {
   }
 }
 
+const tiles = {};
+function tileOf(id) {
+  if (tiles[id]) return tiles[id];
+  const canvas = Object.assign(document.createElement('canvas'), { width: 120, height: 120 });
+  const ctx = canvas.getContext('2d');
+  for (const [x, y] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+    ctx.setTransform(x ? -1 : 1, 0, 0, y ? -1 : 1, x * 120, y * 120);
+    ctx.drawImage(scene.swatches()[id], 26, 26, 60, 60, 0, 0, 60, 60);
+  }
+  tiles[id] = canvas;
+  return canvas;
+}
+
 function drawBody(now) {
   overlay.clearRect(0, 0, size.w, size.h);
   if (debug && mode === 'duel' && vision.ready) {
@@ -811,7 +838,10 @@ function drawBody(now) {
   const bottom = by + s * 0.15;
   const cx = (hx + bx) / 2;
   const half = s * 0.72;
-  const look = FINISHES[duel?.foe?.finish ?? 'bone'];
+  const worn = duel?.foe?.finish ?? 'bone';
+  const look = FINISHES[worn];
+  const skin = look.kind && body.p ? overlay.createPattern(tileOf(worn), 'repeat') : null;
+  skin?.setTransform(new DOMMatrix([s / 240, 0, 0, s / 240, cx, top]));
   const boosted = duel?.foe && duel.foeOverUntil > now;
   if (boosted) {
     const aura = overlay.createRadialGradient(cx, (top + bottom) / 2, s * 0.3, cx, (top + bottom) / 2, s * 1.4);
@@ -820,7 +850,7 @@ function drawBody(now) {
     overlay.fillStyle = aura;
     overlay.fillRect(cx - s * 1.5, top - s, s * 3, bottom - top + s * 2);
   }
-  if (body.p) drawArmor(overlay, body.p, s, look, boosted ? LIME : SKY, duel?.foe?.hp ?? MAX_HP, now / 1000);
+  if (body.p) drawArmor(overlay, body.p, s, { ...look, skin }, boosted ? LIME : SKY, duel?.foe?.hp ?? MAX_HP, now / 1000);
   else {
     const { x, y, w, h } = body.box;
     const arm = Math.min(w, h) * 0.22;

@@ -12,7 +12,7 @@ const JITTER_MS = 300;
 const REWIND_MS = 450;
 const FIRST = ['Lime', 'Coral', 'Turbo', 'Cosmic', 'Pixel', 'Neon', 'Solar', 'Swift', 'Rocket', 'Mega', 'Lucky', 'Zippy'];
 const LAST = ['Fox', 'Otter', 'Comet', 'Falcon', 'Gecko', 'Panda', 'Tiger', 'Raven', 'Koala', 'Shark', 'Moose', 'Lynx'];
-const BOT_GUNS = ['pulse', 'carbine', 'trident', 'sidearm'];
+const BOT_GUNS = ['pulse', 'carbine', 'trident', 'sidearm', 'scout', 'wrangler', 'quacker', 'bubbler', 'disco'];
 
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
 const round = (v, n = 100) => Math.round(v * n) / n;

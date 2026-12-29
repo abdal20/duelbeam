@@ -102,19 +102,22 @@ h2 { font: italic 800 60px/.9 Barlow, sans-serif; color: var(--lime); }
 #stats dt { color: var(--dim); }
 #stats dd { margin: 0; height: 10px; background: #120d19; transform: skewX(-14deg); border-radius: 2px; overflow: hidden; }
 #stats dd i { display: block; height: 100%; background: var(--gun); transform-origin: left; transition: transform .25s; }
-#kinds { display: grid; grid-template-columns: 1fr 1fr; border: 2px solid var(--line); border-radius: 12px; }
-#kinds button { min-height: 40px; background: none; border: 0; box-shadow: none; color: var(--dim); }
+#kinds { display: grid; grid-template-columns: repeat(4, 1fr); border: 2px solid var(--line); border-radius: 12px; }
+#kinds button { padding: 0; min-height: 40px; background: none; border: 0; box-shadow: none; color: var(--dim); }
 #kinds button[aria-pressed=true] { background: var(--line); color: var(--bone); }
 #guns { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-#guns.many { grid-template-columns: repeat(5, 1fr); gap: 6px; }
-#guns.many button { font-size: 16px; }
+#guns.many { gap: 6px; }
+#guns.few { grid-template-columns: repeat(3, 1fr); }
 #guns button[hidden] { display: none; }
 #guns button { position: relative; padding: 0; font-size: 17px; border-bottom: 5px solid var(--gun); }
 #guns button[aria-pressed=true] { background: var(--bone); color: var(--ink); border-color: var(--bone); border-bottom-color: var(--gun); }
 #guns button[data-slot]::after { content: attr(data-slot); position: absolute; top: -7px; right: -5px; width: 22px; height: 22px; border-radius: 50%; background: var(--lime); color: var(--ink); font-size: 15px; line-height: 22px; }
-#finishes { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
-#finishes button { min-height: 44px; padding: 0; background: linear-gradient(115deg, var(--a) 62%, var(--b) 63%); }
-#finishes button[aria-pressed=true] { border-color: var(--lime); box-shadow: 0 0 0 2px var(--lime); }
+#finishes { display: none; grid-template-columns: repeat(5, 1fr); gap: 4px 8px; max-height: 46vh; overflow-y: auto; }
+#finishes button { min-height: 0; padding: 0; background: none; border-color: transparent; border-radius: 12px; box-shadow: none; }
+#finishes canvas { display: block; width: 100%; max-width: 56px; margin: auto; }
+#finishes button[aria-pressed=true] { border-color: var(--lime); }
+.skins :is(#stats, #guns, #equip) { display: none; }
+.skins #finishes { display: grid; }
 h2.lost { color: var(--coral); }
 
 #hud { position: absolute; inset: 0; display: none; touch-action: none; }

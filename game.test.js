@@ -7,7 +7,8 @@ import { gather } from './public/js/people.js';
 import { Tracker, toWorld, toView } from './public/js/tracker.js';
 import { World } from './world.js';
 import { MAPS, EYE, JUMP, BOMB, settle, glide, groundAt, castShot, aimFrom, throwBomb, rollBomb, blastAt } from './public/js/world-map.js';
-import { damageFor, cleanLoadout, WEAPONS } from './public/js/rules.js';
+import { damageFor, cleanLoadout, cleanFinish, WEAPONS, FINISHES } from './public/js/rules.js';
+import { KINDS } from './public/js/skins.js';
 
 let server;
 before(async () => {
@@ -552,5 +553,24 @@ test('bots walk, jump and fight on every map, and make room for people', () => {
     for (let i = 1; i < crowd; i += 1) world.add({ name: 'y' });
     assert.equal(world.members.filter((m) => m.bot).length, 0);
     world.close();
+  }
+});
+
+test('every weapon is complete and none is far stronger than the rest', () => {
+  for (const [id, w] of Object.entries(WEAPONS)) {
+    assert.ok(w.name && w.blurb && w.color && w.mag > 0 && w.reload > 0 && w.range > 0, id);
+    assert.equal(w.mag % (w.burst ?? 1), 0, id);
+    const perSecond = (w.damage * 1000) / w.interval;
+    assert.ok(perSecond >= 25 && perSecond <= 110, `${id} does ${perSecond.toFixed(0)} a second`);
+    assert.ok(damageFor(id, 'head') < 100, `${id} would tag out in one hit`);
+  }
+  assert.equal(new Set(Object.values(WEAPONS).map((w) => w.name)).size, Object.keys(WEAPONS).length);
+});
+
+test('every skin uses a real pattern and is accepted by the server', () => {
+  for (const [id, look] of Object.entries(FINISHES)) {
+    assert.equal(cleanFinish(id), id);
+    assert.ok(KINDS.includes(look.kind ?? 'plain'), id);
+    assert.ok(Number.isInteger(look.shell) && Number.isInteger(look.trim), id);
   }
 });

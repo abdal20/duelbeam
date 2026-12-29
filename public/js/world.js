@@ -2,7 +2,8 @@ import { THREE, disposeTree, halo } from './scene.js';
 import { WEAPONS, FINISHES } from './rules.js';
 import { MAPS, EYE, SPEED, LANE_BOOST, JUMP, cleanMap, glide, laneAt, castShot, aimFrom, throwBomb, rollBomb, BOMB, CELL } from './world-map.js';
 import { buildArena } from './arena.js';
-import { makeFighter, dropFighter, poseFighter } from './fighter.js';
+import { makeFighter, dropFighter, poseFighter, arm } from './fighter.js';
+import { Flyers, sendFlying } from './flyers.js';
 import { Effects, hitSpot, surfaceUnder } from './effects.js';
 import { settings } from './quality.js';
 
@@ -40,6 +41,7 @@ export class WorldGame {
       return { mesh, life: 0 };
     });
     this.nextBeam = 0;
+    this.flyers = new Flyers(scene.world, 20);
     this.bombs = new Map();
     this.blasts = Array.from({ length: 6 }, () => {
       const group = new THREE.Group();
@@ -127,6 +129,7 @@ export class WorldGame {
     this.beams.forEach(({ mesh }) => disposeTree(mesh));
     this.blasts.forEach(({ group }) => disposeTree(group));
     this.dots.forEach(disposeTree);
+    this.flyers.dispose();
     this.clearBombs();
     this.clearMap();
     Object.assign(this.scene.camera, { near: 0.05, far: 60 });
@@ -329,17 +332,18 @@ export class WorldGame {
     const other = this.others.get(msg.by);
     if (!other) return;
     const { bones, mesh } = other.model;
-    const from = new THREE.Vector3(0, 0.012, -0.46).applyQuaternion(bones.gun.quaternion).add(bones.gun.position);
+    const from = other.model.tip.clone().applyQuaternion(bones.gun.quaternion).add(bones.gun.position);
     mesh.localToWorld(from);
     other.model.kick = 1;
     const to = new THREE.Vector3(...msg.to);
     const beam = this.beams[this.nextBeam];
     this.nextBeam = (this.nextBeam + 1) % this.beams.length;
-    beam.life = 1;
-    const { color } = WEAPONS[msg.w];
+    const { fx } = WEAPONS[msg.w];
+    const color = fx === 'rainbow' ? new THREE.Color().setHSL((performance.now() / 700) % 1, 1, 0.6).getHex() : WEAPONS[msg.w].color;
     const way = to.clone().sub(from);
     const far = way.length();
     way.normalize();
+    beam.life = sendFlying(this.flyers, fx, from, to) ? 0 : 1;
     beam.mesh.material.color.setHex(color).multiplyScalar(2.2);
     beam.mesh.position.copy(from).lerp(to, 0.5);
     beam.mesh.scale.set(1, far, 1);
@@ -347,19 +351,23 @@ export class WorldGame {
     this.scene.worldSparks.emit(from, 4, color, 0.7, way, 0.5);
     this.effects.light(from.x, from.y, from.z, color, 9, 22);
     const spot = hitSpot(this.map, from.toArray(), way.toArray(), far);
-    if (spot) this.struck(spot, color, WEAPONS[msg.w].kick);
+    if (spot) this.struck(spot, color, WEAPONS[msg.w].kick, fx);
     else this.scene.worldSparks.emit(to, 6, color, 0.9);
     this.events.heard(msg.w, Math.max(0.05, 0.75 - Math.hypot(from.x - this.x, from.z - this.z) / 42), from.toArray());
   }
 
-  struck(spot, color, power) {
-    const kind = this.effects.impact(spot, color, power);
+  struck(spot, color, power, fx) {
+    const kind = this.effects.impact(spot, color, power, fx);
     const far = Math.hypot(spot.p[0] - this.x, spot.p[1] - this.y - EYE, spot.p[2] - this.z);
     if (far < 22) this.events.heard(`hit-${kind}`, 0.5 * (1 - far / 24), spot.p);
   }
 
+  reach() {
+    return castShot(this.map, [this.x, this.y + EYE, this.z], aimFrom(this.yaw, this.pitch), [], 1).reach;
+  }
+
   fired(id) {
-    const { color, kick, assist, falloff, auto } = WEAPONS[id];
+    const { color, kick, assist, falloff, auto, fx } = WEAPONS[id];
     const from = [this.x, this.y + EYE, this.z];
     const open = this.seen?.filter((s) => !(s.other.flags & 12)) ?? [];
     this.jerk = Math.min(1, (this.jerk ?? 0) + 0.25 + kick * 0.45);
@@ -373,7 +381,7 @@ export class WorldGame {
         if (!i) this.scene.worldSparks.emit(new THREE.Vector3(...way).multiplyScalar(reach).add(new THREE.Vector3(...from)), 10, color, 1.4);
       } else {
         const spot = hitSpot(this.map, from, way, reach);
-        if (spot) this.struck(spot, color, kick);
+        if (spot) this.struck(spot, color, kick, fx);
       }
     }
   }
@@ -510,6 +518,7 @@ export class WorldGame {
       beam.mesh.material.opacity = beam.life;
     }
     this.built.update(time);
+    this.flyers.update(dt);
     this.built.sky.position.copy(camera.position);
     const tall = this.scene.tall;
     this.built.glows.material.uniforms.tall.value = tall;
@@ -527,7 +536,8 @@ export class WorldGame {
     model.uniforms.lightColor.value.setHex(flags & 2 ? 0xd8ff3e : 0x7fd4ff);
     model.tag.visible = far < 30;
     if (model.group.visible && model.tag.visible) model.tag.write(this.name(id), hp);
-    model.mesh.castShadow = this.live;
+    model.mesh.castShadow = model.carry.castShadow = this.live;
+    if (WEAPONS[other.gun]) arm(model, other.gun);
     poseFighter(model, this.map, spot, time, dt, id, far < 20 && model.group.visible ? this.feet : null);
   }
 
