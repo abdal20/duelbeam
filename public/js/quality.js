@@ -1,10 +1,11 @@
-const LEVELS = ['low', 'medium', 'high', 'ultra'];
+const LEVELS = ['low', 'medium', 'high', 'ultra', 'cinematic'];
 
 export const PRESETS = {
-  low: { name: 'Low', pixels: 1.1, post: false, samples: 0, shadow: 1024, live: false, texture: 256, anisotropy: 2, sky: 1024, detail: 0.35, flash: false, reverb: false, waves: 40 },
-  medium: { name: 'Medium', pixels: 1.4, post: true, samples: 2, shadow: 2048, live: false, texture: 512, anisotropy: 4, sky: 2048, detail: 0.65, flash: true, reverb: true, waves: 72 },
-  high: { name: 'High', pixels: 1.75, post: true, samples: 4, shadow: 2048, live: true, texture: 512, anisotropy: 8, sky: 2048, detail: 1, flash: true, reverb: true, waves: 110 },
-  ultra: { name: 'Ultra', pixels: 2.25, post: true, samples: 4, shadow: 4096, live: true, texture: 1024, anisotropy: 16, sky: 4096, detail: 1.5, flash: true, reverb: true, waves: 150 },
+  low: { name: 'Low', pixels: 1.1, post: false, samples: 0, shadow: 1024, live: false, texture: 256, anisotropy: 2, sky: 1024, detail: 0.35, flash: false, reverb: false, waves: 40, rays: false, ao: 0, mirror: 0, deep: 0, rain: 0, blur: 0 },
+  medium: { name: 'Medium', pixels: 1.4, post: true, samples: 2, shadow: 2048, live: false, texture: 512, anisotropy: 4, sky: 2048, detail: 0.65, flash: true, reverb: true, waves: 72, rays: true, ao: 0, mirror: 0, deep: 0, rain: 420, blur: 0 },
+  high: { name: 'High', pixels: 1.75, post: true, samples: 4, shadow: 2048, live: true, texture: 512, anisotropy: 8, sky: 2048, detail: 1, flash: true, reverb: true, waves: 110, rays: true, ao: 7, mirror: 0.4, deep: 8, rain: 900, blur: 0 },
+  ultra: { name: 'Ultra', pixels: 2.25, post: true, samples: 4, shadow: 4096, live: true, texture: 1024, anisotropy: 16, sky: 4096, detail: 1.5, flash: true, reverb: true, waves: 150, rays: true, ao: 11, mirror: 0.55, deep: 12, rain: 1500, blur: 0 },
+  cinematic: { name: 'Cinematic', pixels: 3, post: true, samples: 4, shadow: 4096, live: true, texture: 1024, anisotropy: 16, sky: 4096, detail: 2, flash: true, reverb: true, waves: 190, rays: true, ao: 16, mirror: 0.8, deep: 18, rain: 2200, blur: 0.45 },
 };
 
 const read = (key) => { try { return localStorage.getItem(`beamduel-${key}`); } catch { return null; } };
@@ -44,8 +45,8 @@ export class Quality {
   }
 
   get preset() {
-    const preset = PRESETS[this.level];
-    return this.relief ? { ...preset, live: false, post: preset.post && this.relief < 2 } : preset;
+    const preset = this.plain ? { ...PRESETS[this.level], ao: 0, rays: false, blur: 0 } : PRESETS[this.level];
+    return this.relief ? { ...preset, live: false, ao: 0, mirror: 0, blur: 0, post: preset.post && this.relief < 2 } : preset;
   }
 
   learn(step) {

@@ -132,6 +132,7 @@ function nameTag() {
   sprite.scale.set(1.25, 0.352, 1);
   sprite.position.y = 2.12;
   sprite.renderOrder = 6;
+  sprite.layers.set(1);
   let last = '';
   sprite.write = (name, hp) => {
     if (last === `${name}${hp}`) return;

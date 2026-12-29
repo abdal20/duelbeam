@@ -95,6 +95,7 @@ export class WorldGame {
     hidden[0]?.forEach((v, i) => { this.built.items[i].visible = v; });
     hidden[1]?.forEach((v, i) => { this.built.cells[i].visible = v; });
     this.effects = new Effects(this.scene, this.built, next, this.preset);
+    this.effects.broken = (at) => this.events.heard('smash', Math.max(0, 0.8 - Math.hypot(at[0] - this.x, at[2] - this.z) / 26), at);
     this.scene.world.add(this.built.group);
     this.scene.setMood(this.built);
     if (!this.spare) {
@@ -518,6 +519,7 @@ export class WorldGame {
       beam.mesh.material.opacity = beam.life;
     }
     this.built.update(time);
+    this.events.raining(this.built.weather.update(time, this.scene.tall));
     this.flyers.update(dt);
     this.built.sky.position.copy(camera.position);
     const tall = this.scene.tall;

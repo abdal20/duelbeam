@@ -70,7 +70,7 @@ header p { margin-top: 18px; font-size: 20px; line-height: 1.2; }
 #settings label { display: grid; grid-template-columns: 8.2em 1fr 3em; align-items: center; gap: 10px; min-height: 40px; }
 #settings input { height: 36px; padding: 0; border: 0; background: none; accent-color: var(--lime); touch-action: pan-y; }
 #settings output { text-align: right; font-variant-numeric: tabular-nums; }
-#levels { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+#levels { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 #levels button { padding: 0; font-size: 16px; }
 #levels button[aria-pressed=true] { background: var(--bone); color: var(--ink); border-color: var(--bone); }
 #rules ul { padding-left: 1.1em; display: grid; gap: 10px; font-size: 19px; line-height: 1.25; }

@@ -6,7 +6,8 @@ import { surface, Shape } from './surfaces.js';
 import { coat, setSkin, tickSkins, paintSwatches } from './skins.js';
 import { toyBuilders, TOY_STRIPES } from './toys.js';
 import { Flyers, sendFlying } from './flyers.js';
-import { Post } from './post.js';
+import { Post, HAND_DEPTH } from './post.js';
+import { Mirror } from './mirror.js';
 
 const CORAL = 0xff5a47;
 const SKY = 0x7fd4ff;
@@ -541,8 +542,10 @@ export class Scene {
     this.quality = new Quality(this.renderer.getContext());
     this.sway = { x: 0, y: 0, yaw: 0, pitch: 0, roll: 0 };
     this.lights = [];
+    this.mirror = null;
     this.world = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(FOV, 1, 0.05, 60);
+    this.camera.layers.enable(1);
     this.hand = new THREE.Scene();
     this.handCamera = new THREE.PerspectiveCamera(50, 1, 0.01, 60);
     const maker = new THREE.PMREMGenerator(this.renderer);
@@ -699,14 +702,25 @@ export class Scene {
     this.renderer.setSize(width, height, false);
     this.aspect = width / height;
     if (post) {
-      if (this.post?.main.samples !== preset.samples) {
+      if (this.post?.key !== Post.keyOf(preset)) {
         this.post?.dispose();
-        this.post = new Post(this.renderer, preset.samples);
+        this.post = new Post(this.renderer, preset);
       }
       this.post.size(Math.round(width * ratio * scale), Math.round(height * ratio * scale));
     } else {
       this.post?.dispose();
       this.post = null;
+    }
+    const reflect = post && this.built?.harbor ? preset.mirror : 0;
+    if (this.mirror && (!reflect || this.mirror.shared !== this.built.shared)) {
+      this.mirror.shared.mirrorOn.value = 0;
+      this.mirror.dispose();
+      this.mirror = null;
+    }
+    if (reflect) {
+      this.mirror ??= new Mirror(this.built.shared);
+      this.mirror.shared.mirrorOn.value = 1;
+      this.mirror.size(Math.round(width * ratio * scale * reflect), Math.round(height * ratio * scale * reflect));
     }
     this.tall = Math.round(height * ratio * (this.pilot ? scale : 1));
     this.setZoom(this.zoom);
@@ -780,7 +794,7 @@ export class Scene {
     const { group, moving, muzzle, y, slide, mag, spinner, travel = 0.075, manual, pace = 5.2, always } = assemble(id, energy);
     moving.forEach((part) => fuse(part));
     fuse(group, moving);
-    const bloom = halo(WEAPONS[id].color, 0.3, 0.5);
+    const bloom = halo(WEAPONS[id].color, 0.2, 0.2);
     bloom.position.set(0, y, -muzzle);
     group.add(bloom);
     const size = new THREE.Box3();
@@ -962,12 +976,18 @@ export class Scene {
       this.frames = (this.frames ?? 0) + 1;
       if (this.fresh > 0) this.fresh -= 1;
       renderer.shadowMap.needsUpdate = this.fresh > 0 || (this.quality.preset.live && this.frames % 2 === 0);
+      this.mirror?.render(renderer, this.world, this.camera);
       renderer.setRenderTarget(this.post?.main ?? null);
       renderer.clear();
       renderer.render(this.world, this.camera);
-      renderer.clearDepth();
+      if (this.post) this.post.range(0, HAND_DEPTH);
+      else renderer.clearDepth();
       renderer.render(this.hand, this.handCamera);
-      if (this.post) this.post.draw(time, this.built.theme.exposure, 0.35 + (1 - this.quality.scale) * 1.2);
+      if (this.post) this.post.draw(time, dt, this.camera, { ...this.built.theme, sunWay: this.built.sunWay }, 0.35 + (1 - this.quality.scale) * 1.2);
+      if (this.post?.broken) {
+        this.quality.plain = true;
+        this.resize();
+      }
       return;
     }
     renderer.clear();

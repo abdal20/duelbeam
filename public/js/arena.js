@@ -1,5 +1,6 @@
 import { THREE, halo } from './scene.js';
 import { surface, dress, Shape, AIR } from './surfaces.js';
+import { Weather } from './weather.js';
 
 const rgb = (hex) => new THREE.Color(hex);
 const matrix = (x, y, z, sx = 1, sy = sx, sz = sx, ry = 0, rx = 0, rz = 0) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz, 'YXZ')), new THREE.Vector3(sx, sy, sz));
@@ -58,14 +59,14 @@ const AURORA_SKY = /* glsl */`
 const THEMES = {
   arena: {
     sky: SUNSET_SKY, sun: [-0.72, 0.3, -0.63], sunColor: 0xffb06a, sunPower: 5.2, ambient: 1.3, exposure: 0.88,
-    air: [0.42, 0.17, 0.15], airGlow: [0.75, 0.32, 0.1], airShape: [14, 0.0085, 0.03], wet: 0, stars: 0,
+    air: [0.42, 0.17, 0.15], airGlow: [0.75, 0.32, 0.1], airShape: [14, 0.0085, 0.03], wet: 0, stars: 0, rays: 0.55, usual: 0.2,
     floor: { surface: 'slab', tint: 0xd8a986, rough: 1, tile: 4 }, rim: 0xb98a72,
     lights: [[4.6, '#c8ff2e'], [10.6, '#58c8ff']],
     kinds: { core: ['block', 0xa9848a, 0xd8ff3e], wall: ['block', 0xd6a888, 0x7fd4ff], crate: ['crate', 0xffd2a0, 0], pillar: ['panel', 0x8a6f8f, 0xff6fb5] },
   },
   harbor: {
     sky: AURORA_SKY, sun: [0.55, 0.62, -0.56], sunColor: 0xa9d2ff, sunPower: 2.1, ambient: 2, exposure: 1.25,
-    air: [0.03, 0.085, 0.105], airGlow: [0.05, 0.1, 0.12], airShape: [16, 0.011, 0.05], wet: 1, stars: 700,
+    air: [0.03, 0.085, 0.105], airGlow: [0.05, 0.1, 0.12], airShape: [16, 0.011, 0.05], wet: 1, stars: 700, rays: 0.7, usual: 0.05,
     floor: { surface: 'slab', tint: 0x8d9aa0, rough: 0.95, tile: 4 }, rim: 0x7d8b92,
     lights: [[8.6, '#ff4fa5'], [17, '#3dff90']],
     kinds: {
@@ -291,6 +292,7 @@ function decalMesh(map, id, shared) {
   const material = new THREE.MeshStandardMaterial({ map: paintDecals(map.half, id), transparent: true, depthWrite: false, roughness: 0.75, metalness: 0, vertexColors: true, envMapIntensity: 0.6, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   thinAir(material, shared);
   const mesh = new THREE.Mesh(shape.build(), material);
+  mesh.layers.set(1);
   mesh.receiveShadow = true;
   mesh.renderOrder = 1;
   return mesh;
@@ -427,7 +429,7 @@ function ocean(half, shared, steps) {
         vN = normalize(vec3(-slope.x, 1.0, -slope.y));
         vec4 w = modelMatrix * vec4(p, 1.0); vSpot = w.xyz; gl_Position = projectionMatrix * viewMatrix * w;
       }`,
-    fragmentShader: `uniform float time; uniform float dock; uniform sampler2D skyMap; uniform sampler2D ripples; uniform sampler2D bakedLight; uniform float bakedSize; uniform vec3 moonlight; varying vec3 vSpot; varying vec3 vN; ${NOISE} ${AIR}
+    fragmentShader: `uniform float time; uniform float dock; uniform sampler2D skyMap; uniform sampler2D ripples; uniform sampler2D bakedLight; uniform float bakedSize; uniform vec3 moonlight; uniform sampler2D mirrorMap; uniform mat4 mirrorMatrix; uniform float mirrorOn; varying vec3 vSpot; varying vec3 vN; ${NOISE} ${AIR}
       vec3 skyAt(vec3 d, float blur) { return textureLod(skyMap, vec2(atan(d.z, d.x) * 0.15915494 + 0.5, asin(clamp(d.y, -1.0, 1.0)) * 0.31830989 + 0.5), blur).rgb; }
       float chop(vec2 p) { return value(p * 1.3 + time * vec2(0.5, 0.3)) + 0.6 * value(p * 2.9 - time * vec2(0.4, 0.7)) + 0.35 * value(p * 6.1 + time * vec2(-0.9, 0.6)); }
       void main() {
@@ -442,11 +444,13 @@ function ocean(half, shared, steps) {
         vec2 off = abs(p) - dock; float edge = max(off.x, off.y);
         float shallow = exp(-max(0.0, edge) * 0.16);
         vec3 body = mix(vec3(0.003, 0.018, 0.028), vec3(0.012, 0.085, 0.09), shallow) + vec3(0.0, 0.05, 0.045) * max(0.0, vSpot.y + 1.7) * 1.4;
-        vec3 c = mix(body, skyAt(bounce, 2.0), fresnel);
+        vec3 seen = skyAt(bounce, 2.0);
+        if (mirrorOn > 0.0) { vec3 flat_ = cameraPosition + (vSpot - cameraPosition) * cameraPosition.y / max(0.1, cameraPosition.y - vSpot.y); vec4 m = mirrorMatrix * vec4(flat_, 1.0); vec2 at = m.xy / m.w + vec2(small.x, small.y + n.z * 0.25) * 0.11; seen = mix(seen, min(textureLod(mirrorMap, at, 1.6 + calm).rgb, vec3(8.0)), smoothstep(-0.02, 0.05, at.x) * smoothstep(1.02, 0.95, at.x) * 0.92); }
+        vec3 c = mix(body, seen, fresnel);
         vec2 lampAt = clamp(p, -dock + 3.0, dock - 3.0) / bakedSize + 0.5;
         vec3 lamps = texture2D(bakedLight, lampAt + small * 0.12).rgb;
         c += lamps * lamps * shallow * (0.25 + fresnel) * 1.4;
-        c += moonlight * pow(max(0.0, dot(bounce, sunWay)), 180.0) * 1.3;
+        c += moonlight * pow(max(0.0, dot(bounce, sunWay)), 180.0) * 0.55;
         float lap = edge + sin(time * 0.8 + value(p * 0.5) * 6.0) * 0.18;
         float foam = smoothstep(0.75, 0.0, lap) * smoothstep(0.35, 0.75, value(p * 3.4 + time * 0.22) * 0.6 + value(p * 9.0 - time * 0.3) * 0.5);
         foam += smoothstep(0.17, 0.27, vSpot.y + 1.7) * smoothstep(0.6, 0.85, value(p * 2.6 + time * 0.15)) * 0.35 * calm;
@@ -458,6 +462,7 @@ function ocean(half, shared, steps) {
   });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.position.y = SEA;
+  mesh.layers.set(1);
   return mesh;
 }
 
@@ -480,11 +485,12 @@ function palms(half, shared, random, detail) {
     }
     shape.add(trunk, matrix(x, 0, z, 1, 1, 1, turn), 0x6b4a34);
     for (let k = start; k < shape.position.length / 3; k += 1) swayed.push(((shape.position[k * 3 + 1] / high) ** 2) * 0.12, a);
-    for (let f = 0; f < 11; f += 1) {
+    for (let f = 0; f < 17; f += 1) {
       start = shape.position.length / 3;
-      const leaf = new THREE.PlaneGeometry(2.7 + random() * 0.8, 0.8, 7, 2);
+      const old = f > 11;
+      const leaf = new THREE.PlaneGeometry(2.7, 0.8, 7, 2);
       const q = leaf.attributes.position;
-      const [droop, rise] = [1.1 + random() * 0.8, 0.3 + random() * 0.5];
+      const [droop, rise] = old ? [1.9 + random() * 0.5, 0.02] : [0.9 + random() * 0.9, 0.35 + random() * 0.6];
       for (let k = 0; k < q.count; k += 1) {
         const t = (k % 8) / 7;
         const side = (Math.floor(k / 8) - 1) * 0.42 * Math.sin(Math.min(1, t * 1.15 + 0.12) * Math.PI) ** 0.7;
@@ -492,7 +498,7 @@ function palms(half, shared, random, detail) {
       }
       leaf.computeVertexNormals();
       const top = new THREE.Vector3(lean, high - 0.72, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), turn);
-      shape.add(leaf, matrix(x + top.x, top.y, z + top.z, 1, 1, 1, (f / 11) * Math.PI * 2 + random() * 0.4), new THREE.Color().setHSL(0.24 + random() * 0.05, 0.42, 0.2 + random() * 0.09));
+      shape.add(leaf, matrix(x + top.x, top.y, z + top.z, 1, 1, 1, (f / (old ? 5 : 12)) * Math.PI * 2 + random() * 0.4), new THREE.Color().setHSL(old ? 0.12 : 0.23 + random() * 0.05, 0.4, 0.2 + random() * 0.08), 1, 2);
       for (let k = 0; k < q.count; k += 1) swayed.push(0.12 + ((k % 8) / 7) * 0.3, a + f);
     }
   }
@@ -509,7 +515,10 @@ function breeze(geometry, shared, key) {
   material.onBeforeCompile = (shader) => {
     air(shader);
     shader.uniforms.time = time;
-    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nuniform float time;\nattribute vec2 sway;').replace('#include <begin_vertex>', `#include <begin_vertex>
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vLeaf;\nvarying vec2 vBlade;').replace('#include <map_fragment>', 'if (vLeaf > 1.5 && vLeaf < 2.5) { float off = abs(vBlade.y - 0.5) * 2.0; float cut = fract(vBlade.x * 24.0 - off * 2.6); if (off > 0.09 && cut > mix(0.86, 0.42, off)) discard; diffuseColor.rgb *= 0.75 + 0.5 * cut + 0.35 * smoothstep(0.1, 0.0, off); }\nif (vLeaf > 2.5 && vLeaf < 3.5) { vec2 p = vec2((vBlade.x - 0.5) * 1.5, (vBlade.y - 0.5) * 2.3); vec3 cloth = diffuseColor.rgb * 0.62; vec3 ink = vec3(0.045, 0.03, 0.06); float soft = max(0.004, fwidth(p.x)); float hem = min(0.75 - abs(p.x), 1.15 - abs(p.y)); vec3 c = mix(ink, cloth, smoothstep(0.05 - soft, 0.05 + soft, hem)); c = mix(cloth * 1.25, c, smoothstep(0.0, soft, abs(hem - 0.085) - 0.012)); float ring = abs(length(p - vec2(0.0, 0.22)) - 0.4) - 0.045; float up = p.y - 0.22 + abs(p.x) * 0.9; float arrow = min(abs(up - 0.13), abs(up + 0.1)) - 0.05; arrow = max(arrow, length(p - vec2(0.0, 0.22)) - 0.33); float mark = min(ring, arrow); mark = min(mark, max(abs(p.y + 0.55) - 0.035, abs(p.x) - 0.42)); mark = min(mark, max(abs(p.y + 0.7) - 0.02, abs(p.x) - 0.28)); c = mix(ink, c, smoothstep(-soft, soft, mark)); float weave = 0.93 + 0.07 * sin(vBlade.x * 520.0) * sin(vBlade.y * 800.0) * smoothstep(0.01, 0.002, soft); c *= weave * (0.86 + 0.14 * sin(vBlade.x * 17.0 + vBlade.y * 2.5)) * (0.72 + 0.28 * vBlade.y); diffuseColor.rgb = c; }').replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * airGlow * (0.25 + 2.2 * pow(max(0.0, dot(normalize(vSpot - cameraPosition), sunWay)), 3.0));');
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nuniform float time;\nattribute vec2 sway;\nattribute float lift;\nvarying float vLeaf;\nvarying vec2 vBlade;').replace('#include <begin_vertex>', `#include <begin_vertex>
+      vLeaf = lift;
+      vBlade = uv;
       float gust = 0.6 + 0.4 * sin(time * 0.5 + position.x * 0.05);
       transformed += vec3(sin(time * 1.7 + sway.y * 3.0), 0.45 * sin(time * 2.9 + sway.y * 5.0), cos(time * 1.4 + sway.y * 2.0)) * sway.x * gust;`);
   };
@@ -528,7 +537,7 @@ function banners(half, shared) {
   for (const side of [0, 1, 2, 3]) {
     for (const along of [-0.7, -0.35, 0.35, 0.7]) {
       const m = new THREE.Matrix4().makeRotationY((side * Math.PI) / 2).multiply(matrix(along * half, 2.02, -half + 0.12));
-      shape.add(cloth, m, colors[n % 4], 0.85);
+      shape.add(cloth, m, colors[n % 4], 0.85, 3);
       const { uv } = cloth.attributes;
       for (let k = 0; k < uv.count; k += 1) swayed.push((1 - uv.getY(k)) ** 1.4 * 0.09, n + uv.getX(k) * 0.8 + (1 - uv.getY(k)) * 0.9);
       n += 1;
@@ -537,6 +546,67 @@ function banners(half, shared) {
   const geometry = shape.build();
   geometry.setAttribute('sway', new THREE.Float32BufferAttribute(swayed, 2));
   return breeze(geometry, shared, 'palm');
+}
+
+function undergrowth(map, shared, random, detail) {
+  const grass = new Shape();
+  const swayed = [];
+  const rocks = new Shape();
+  const spots = [];
+  for (const b of map.boxes) {
+    if (b.y > 0.1) continue;
+    for (let i = 0; i < 1.6 * detail; i += 1) {
+      const side = random() > 0.5;
+      const [s, t] = [random() > 0.5 ? 1 : -1, random() * 2 - 1];
+      spots.push(side ? [b.x + s * (b.w / 2 + 0.08), b.z + (t * b.d) / 2] : [b.x + (t * b.w) / 2, b.z + s * (b.d / 2 + 0.08)]);
+    }
+  }
+  for (let i = 0; i < 46 * detail; i += 1) {
+    const [s, t] = [random() > 0.5 ? 1 : -1, (random() * 2 - 1) * map.half];
+    spots.push(random() > 0.5 ? [s * (map.half - 0.12), t] : [t, s * (map.half - 0.12)]);
+  }
+  const clear = [...map.pads, ...map.cells, ...map.pickups];
+  const free = ([x, z]) => Math.abs(x) < map.half && Math.abs(z) < map.half && !clear.some((q) => Math.hypot(q.x - x, q.z - z) < 1.4) && !map.boxes.some((b) => b.y < 0.1 && Math.abs(x - b.x) < b.w / 2 && Math.abs(z - b.z) < b.d / 2);
+  const tuft = (x, z, y, big) => {
+    const tone = new THREE.Color().setHSL(0.13 + random() * 0.08, 0.42, 0.24 + random() * 0.12);
+    for (let k = 0; k < 7 + big * 6; k += 1) {
+      const [a, h, lean] = [random() * 7, (0.12 + random() * 0.17) * (0.7 + big), 0.05 + random() * 0.12];
+      const [dx, dz] = [Math.cos(a), Math.sin(a)];
+      const base = [x + dx * random() * 0.07, z + dz * random() * 0.07];
+      grass.tint.copy(tone).multiplyScalar(0.55);
+      const ids = [-1, 1].map((s) => grass.point(base[0] - dz * s * 0.009, y, base[1] + dx * s * 0.009, 0, 1, 0, 0, 0));
+      grass.tint.copy(tone);
+      const mid = [-1, 1].map((s) => grass.point(base[0] + dx * lean * 0.4 - dz * s * 0.007, y + h * 0.6, base[1] + dz * lean * 0.4 + dx * s * 0.007, 0, 1, 0, 0, 0.6));
+      grass.tint.copy(tone).multiplyScalar(1.35);
+      const tip = grass.point(base[0] + dx * lean, y + h, base[1] + dz * lean, 0, 1, 0, 0, 1);
+      grass.index.push(ids[0], ids[1], mid[0], ids[1], mid[1], mid[0], mid[0], mid[1], tip);
+      swayed.push(0, a, 0, a, 0.02, a, 0.02, a, 0.05, a);
+    }
+  };
+  const stone = (x, z, y, size) => {
+    const lump = new THREE.IcosahedronGeometry(1, 1);
+    const p = lump.attributes.position;
+    const [i1, i2] = [random() * 9, random() * 9];
+    for (let k = 0; k < p.count; k += 1) {
+      const s = 0.82 + 0.2 * Math.sin(p.getX(k) * 3.1 + i1) * Math.cos(p.getZ(k) * 2.7 + i2) + 0.1 * Math.sin(p.getY(k) * 6 + i1);
+      p.setXYZ(k, p.getX(k) * s, p.getY(k) * s * 0.66, p.getZ(k) * s);
+    }
+    lump.computeVertexNormals();
+    rocks.add(lump, matrix(x, y + size * 0.16, z, size, size, size * (0.7 + random() * 0.5), random() * 7), new THREE.Color().setHSL(0.045 + random() * 0.03, 0.3, 0.3 + random() * 0.14));
+  };
+  spots.filter(free).forEach(([x, z]) => (random() > 0.3 ? tuft(x, z, 0, random() * 0.7) : stone(x, z, 0, 0.04 + random() * 0.07)));
+  for (let i = 0; i < 70 * detail; i += 1) {
+    const a = random() * 7;
+    const far = (map.half + 1) / Math.max(Math.abs(Math.cos(a)), Math.abs(Math.sin(a))) + 2 + random() ** 1.6 * 34;
+    if (random() > 0.35) stone(Math.cos(a) * far, Math.sin(a) * far, -0.6, 0.4 + random() ** 2 * 2.8);
+  }
+  const blades = grass.build();
+  blades.setAttribute('sway', new THREE.Float32BufferAttribute(swayed, 2));
+  const plants = breeze(blades, shared, 'palm');
+  plants.receiveShadow = true;
+  const rubble = new THREE.Mesh(rocks.build(), thinAir(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 }), shared));
+  rubble.castShadow = rubble.receiveShadow = true;
+  return [plants, rubble];
 }
 
 export class Glows {
@@ -637,14 +707,15 @@ export function buildArena(map, renderer, preset) {
   ];
   const baked = bakeFloor(map, theme, spots);
   const shared = {
+    mirrorMap: { value: null }, mirrorMatrix: { value: new THREE.Matrix4() }, mirrorOn: { value: 0 }, rainNow: { value: 0 }, airTime: { value: 0 },
     bakedLight: { value: baked.light }, bakedShade: { value: baked.shade }, bakedSize: { value: baked.wide }, skyMap: { value: sky.map }, sunWay: { value: sunWay },
     airColor: { value: new THREE.Vector3(...theme.air) }, airGlow: { value: new THREE.Vector3(...theme.airGlow) }, airShape: { value: new THREE.Vector3(...theme.airShape) },
   };
 
   const dome = new THREE.Mesh(new THREE.SphereGeometry(150, 40, 24), new THREE.ShaderMaterial({
-    uniforms: { skyMap: shared.skyMap }, side: THREE.BackSide, depthWrite: false,
+    uniforms: { skyMap: shared.skyMap, airTime: shared.airTime, dance: { value: harbor ? 1 : 0 } }, side: THREE.BackSide, depthWrite: false,
     vertexShader: 'varying vec3 vWay; void main() { vWay = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: `varying vec3 vWay; uniform sampler2D skyMap; void main() { vec3 d = normalize(vWay); gl_FragColor = vec4(textureLod(skyMap, vec2(atan(d.z, d.x) * 0.15915494 + 0.5, asin(clamp(d.y, -1.0, 1.0)) * 0.31830989 + 0.5), 0.0).rgb, 1.0);
+    fragmentShader: `varying vec3 vWay; uniform sampler2D skyMap; uniform float airTime; uniform float dance; ${NOISE} void main() { vec3 d = normalize(vWay); float a = atan(d.z, d.x); vec2 at = vec2(a * 0.15915494 + 0.5, asin(clamp(d.y, -1.0, 1.0)) * 0.31830989 + 0.5); float high = dance * smoothstep(0.06, 0.25, d.y); vec2 round_ = vec2(cos(a), sin(a)); vec3 c = textureLod(skyMap, at + high * vec2(0.004 * sin(d.y * 9.0 + airTime * 0.13), 0.012 * (value(round_ * 3.0 + airTime * 0.05) - 0.5)), 0.0).rgb; float green = max(0.0, c.g - max(c.r, c.b * 0.7)); c *= 1.0 + high * smoothstep(0.02, 0.2, green) * (value(round_ * 7.0 + vec2(airTime * 0.16, d.y * 2.0)) - 0.42) * 1.1; gl_FragColor = vec4(c, 1.0);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
     }`,
@@ -656,15 +727,16 @@ export function buildArena(map, renderer, preset) {
   const material = (name, options = {}) => {
     const { color, normal, packed } = surface(name, preset.texture, preset.anisotropy);
     const m = new THREE.MeshStandardMaterial({ map: color, normalMap: normal, roughnessMap: packed, metalnessMap: packed, roughness: 1, metalness: 1, vertexColors: true, ...options });
-    return dress(m, shared, { ground: options.ground });
+    return dress(m, shared, { deep: { block: 0.075, crate: 0.05, container: 0.05 }[name] ?? 0, steps: preset.deep });
   };
   const floorShape = new Shape();
   floorShape.tint.set(theme.floor.tint);
   const corner = [[-1, -1], [-1, 1], [1, 1], [1, -1]].map(([x, z]) => floorShape.point(x * (half + 1), 0, z * (half + 1), 0, 1, 0, (x * (half + 1)) / theme.floor.tile, (z * (half + 1)) / theme.floor.tile));
   floorShape.index.push(corner[0], corner[1], corner[2], corner[0], corner[2], corner[3]);
   const floorSkin = surface(theme.floor.surface, preset.texture, preset.anisotropy);
-  const floor = new THREE.Mesh(floorShape.build(), dress(new THREE.MeshStandardMaterial({ map: floorSkin.color, normalMap: floorSkin.normal, roughnessMap: floorSkin.packed, metalness: 0, roughness: theme.floor.rough, vertexColors: true }), shared, { ground: true, wet: theme.wet }));
+  const floor = new THREE.Mesh(floorShape.build(), dress(new THREE.MeshStandardMaterial({ map: floorSkin.color, normalMap: floorSkin.normal, roughnessMap: floorSkin.packed, metalness: 0, roughness: theme.floor.rough, vertexColors: true }), shared, { ground: true, wet: theme.wet, deep: 0.045, steps: preset.deep }));
   floor.receiveShadow = true;
+  floor.layers.set(1);
   group.add(floor);
 
   const shapes = {};
@@ -760,6 +832,10 @@ export function buildArena(map, renderer, preset) {
       put('block', { x: off, z: 0, y: -1, w: 1, h: 4.4, d: half * 2, tint: theme.rim, tile: 2.4, bevel: 0.06 });
       put('panel', { x: 0, z: off, y: 3.4, w: long + 0.2, h: 0.18, d: 1.2, tint: 0x75606c });
       put('panel', { x: off, z: 0, y: 3.4, w: 1.2, h: 0.18, d: half * 2 + 0.2, tint: 0x75606c });
+      for (const along of [-0.7, -0.35, 0.35, 0.7]) {
+        put('panel', { x: along * half, z: s * (half - 0.11), y: 3.15, w: 1.7, h: 0.05, d: 0.05, bevel: 0.012, tint: 0xcaa86a });
+        put('panel', { x: s * (half - 0.11), z: along * half, y: 3.15, w: 0.05, h: 0.05, d: 1.7, bevel: 0.012, tint: 0xcaa86a });
+      }
       strips.box({ x: 0, z: s * (half - 0.01), y: 0.35, w: half * 2, h: 0.045, d: 0.03, bevel: 0.004, tint: 0xff5a47, power: 1 });
       strips.box({ x: s * (half - 0.01), z: 0, y: 0.35, w: 0.03, h: 0.045, d: half * 2, bevel: 0.004, tint: 0xff5a47, power: 1 });
       for (const p of [-1, -0.5, 0, 0.5, 1]) {
@@ -815,8 +891,9 @@ export function buildArena(map, renderer, preset) {
     const flags = banners(half, shared);
     trees.castShadow = true;
     flags.receiveShadow = land.receiveShadow = true;
-    group.add(land, trees, flags);
-    moving.push((time) => { trees.userData.time.value = flags.userData.time.value = time; });
+    const plants = undergrowth(map, shared, random, preset.detail);
+    group.add(land, trees, flags, ...plants);
+    moving.push((time) => { trees.userData.time.value = flags.userData.time.value = plants[0].userData.time.value = time; });
   }
   if (theme.stars) {
     const at = [];
@@ -939,6 +1016,8 @@ export function buildArena(map, renderer, preset) {
     });
   });
 
+  const weather = new Weather(group, map, shared, preset);
+
   const sun = new THREE.DirectionalLight(theme.sunColor, theme.sunPower);
   sun.position.copy(sunWay).multiplyScalar(80);
   sun.castShadow = true;
@@ -951,7 +1030,7 @@ export function buildArena(map, renderer, preset) {
   group.add(sun, sun.target);
 
   return {
-    group, sky: heavens, items, cells, theme, shared, glows, environment: sky.environment, sun, harbor,
+    group, weather, sunWay, sky: heavens, items, cells, theme, shared, glows, environment: sky.environment, sun, harbor,
     update: (time) => moving.forEach((move) => move(time)),
     dispose: () => {
       group.traverse((o) => {
@@ -961,6 +1040,7 @@ export function buildArena(map, renderer, preset) {
         if (o.material.isMeshBasicMaterial || o.material.transparent) o.material.map?.dispose();
         o.material.dispose();
       });
+      weather.dispose();
       sun.shadow.dispose?.();
       baked.light.dispose();
       baked.shade.dispose();

@@ -5,7 +5,7 @@ import {
 import qrcode from '/vendor/qr/qrcode.mjs';
 import { drawArmor } from './armor.js';
 import { zoneAt } from './hitbox.js';
-import { unlockAudio, play, buzz, listen, setVolume, ambience } from './audio.js';
+import { unlockAudio, play, buzz, listen, setVolume, ambience, setRain } from './audio.js';
 import { PRESETS, settings, setSetting } from './quality.js';
 import { native, server } from './config.js';
 import { Net } from './net.js';
@@ -298,6 +298,7 @@ function openArena() {
       else showHit(kind === 'heal' ? '+40 health' : '+50 boost');
     },
     mapped: (map) => ambience(map.id),
+    raining: (amount) => setRain(amount),
     stepped: (kind, loud, at) => play(`step-${kind}`, loud, at ?? 'room'),
     jumped: () => play('jump', 0.7),
     landed: (kind) => {

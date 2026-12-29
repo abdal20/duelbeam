@@ -276,7 +276,7 @@ export class Effects {
       if (Math.abs(x) > map.half - 1 || Math.abs(z) > map.half - 1 || map.boxes.some((q) => q.y < 0.4 && Math.abs(x - q.x) < q.w / 2 + 0.25 && Math.abs(z - q.z) < q.d / 2 + 0.25)) continue;
       if ([...map.pads, ...map.cells, ...map.pickups].some((q) => Math.hypot(q.x - x, q.z - z) < 1.3)) continue;
       const i = this.props.add(x, 0.15, z, 0, 0, 0, 1, 1e9, [0xd8b03a, 0xb8472e, 0x3a7ea8][made % 3]);
-      Object.assign(this.props.items[i], { asleep: true });
+      Object.assign(this.props.items[i], { asleep: true, home: [x, z], tint: [0xd8b03a, 0xb8472e, 0x3a7ea8][made % 3] });
       this.props.items[i].turn.setFromAxisAngle(up, random() * 7);
       this.props.write(i);
       made += 1;
@@ -319,6 +319,7 @@ export class Effects {
     const tint = { metal: 0x6d7278, wood: 0x9a7650, stone: this.map.id === 'arena' ? 0xb08a70 : 0x7c878c }[kind];
     this.smoke.puff(at.x, at.y, at.z, { amount: 1, spread: 0.05, rise: 0.35, size: kind === 'metal' ? 0.16 : 0.3, grow: 1.8, time: 0.6, alpha: kind === 'metal' ? 0.22 : 0.42, tint });
     if (kind === 'wood') for (let i = 0; i < 2 * this.detail; i += 1) this.plates.add(at.x, at.y, at.z, n.x * 2 + Math.random() - 0.5, 1.5 + Math.random() * 1.5, n.z * 2 + Math.random() - 0.5, 0.05, 1.4, 0xa87848);
+    this.smash(x, y, z, 0.36, power * 1.6);
     this.props.shove(x, z, y, 2.6, 0.55);
     return kind;
   }
@@ -334,6 +335,7 @@ export class Effects {
       const s = 2 + Math.random() * 5;
       this.plates.add(x, y + 0.3, z, Math.cos(a) * s, 3 + Math.random() * 5, Math.sin(a) * s, 0.06 + Math.random() * 0.09, 1.6 + Math.random(), 0x2c2830);
     }
+    this.smash(x, y, z, radius * 0.6, 4);
     this.props.shove(x, z, y, 9, radius);
     this.plates.shove(x, z, y, 5, radius);
     this.light(x, y + 1, z, 0xff8a40, 110, 5);
@@ -350,6 +352,32 @@ export class Effects {
     this.light(x, y + 1.2, z, 0x9ad4ff, 60, 7);
   }
 
+  smash(x, y, z, reach, force) {
+    this.props.items.forEach((c, i) => {
+      if (c.life <= 0 || !c.home || Math.hypot(c.x - x, c.y - y, c.z - z) > reach) return;
+      const count = Math.round(5 + 6 * this.detail);
+      for (let k = 0; k < count; k += 1) {
+        const a = Math.random() * 7;
+        const s = 0.6 + Math.random() * force;
+        this.plates.add(c.x + Math.cos(a) * 0.08, c.y + Math.random() * 0.12, c.z + Math.sin(a) * 0.08, Math.cos(a) * s, 1.6 + Math.random() * 2.4, Math.sin(a) * s, 0.07 + Math.random() * 0.09, 2 + Math.random() * 1.5, k % 3 ? c.tint : 0x3a3540);
+      }
+      this.smoke.puff(c.x, c.y, c.z, { amount: 2, spread: 0.15, rise: 0.4, size: 0.35, grow: 1.5, time: 0.8, alpha: 0.3, tint: 0x9a9088 });
+      Object.assign(c, { life: 0, back: performance.now() + 24000 });
+      this.props.write(i);
+      this.broken?.([c.x, c.y, c.z]);
+    });
+  }
+
+  mend() {
+    const now = performance.now();
+    this.props.items.forEach((c, i) => {
+      if (c.life > 0 || !c.home || now < c.back) return;
+      Object.assign(c, { x: c.home[0], y: 0.15, z: c.home[1], vx: 0, vy: 0, vz: 0, life: 1e9, asleep: true });
+      c.turn.setFromAxisAngle(up, Math.random() * 7);
+      this.props.write(i);
+    });
+  }
+
   dust(x, y, z, power) {
     this.smoke.puff(x, y + 0.06, z, { amount: Math.max(1, Math.round(power * 6 * this.detail)), spread: 0.25, burst: 1.6 * power, rise: 0.2, size: 0.32, grow: 1.7, time: 0.7, alpha: 0.24 * power + 0.06, tint: this.map.id === 'arena' ? 0xb08a70 : 0x6d7a80 });
   }
@@ -359,6 +387,7 @@ export class Effects {
     this.marks.update(dt);
     this.plates.update(this.map, dt);
     this.props.update(this.map, dt, bounced);
+    this.mend();
     if (this.lamp) this.lamp.intensity = this.lamp.intensity < 0.05 ? 0 : this.lamp.intensity * Math.exp(-dt * this.fade);
   }
 }

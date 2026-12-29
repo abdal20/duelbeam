@@ -115,7 +115,10 @@ export function ambience(id) {
   bed.gain.setValueAtTime(0, ctx.currentTime);
   bed.gain.linearRampToValueAtTime(1, ctx.currentTime + 2);
   bed.connect(mood);
-  const hiss = (kind, frequency, q, volume, rate, depth) => {
+  const shower = ctx.createGain();
+  shower.gain.value = 0;
+  shower.connect(bed);
+  const hiss = (kind, frequency, q, volume, rate, depth, into = bed) => {
     const src = ctx.createBufferSource();
     src.buffer = noise;
     src.loop = true;
@@ -130,7 +133,7 @@ export function ambience(id) {
     const amount = ctx.createGain();
     amount.gain.value = volume * depth;
     slow.connect(amount).connect(gain.gain);
-    src.connect(filter).connect(gain).connect(bed);
+    src.connect(filter).connect(gain).connect(into);
     src.start();
     slow.start();
     nodes.push(src, slow);
@@ -147,6 +150,8 @@ export function ambience(id) {
   if (harbor) {
     hiss('lowpass', 420, 0.4, 0.5, 0.11, 0.6);
     hiss('bandpass', 1500, 0.5, 0.09, 0.17, 0.9);
+    hiss('highpass', 2600, 0.3, 0.2, 0.21, 0.2, shower);
+    hiss('bandpass', 900, 0.4, 0.26, 0.13, 0.25, shower);
     hum(50, 0.09);
     hum(100.4, 0.035);
   } else {
@@ -160,7 +165,7 @@ export function ambience(id) {
   };
   const timer = setInterval(far, 13000);
   backdrop = {
-    id, nodes,
+    id, nodes, shower,
     stop: () => {
       clearInterval(timer);
       bed.gain.cancelScheduledValues(ctx.currentTime);
@@ -253,6 +258,7 @@ const SOUNDS = {
   'hit-stone': () => { burst(1500, 0.07, 0.6); burst(4200, 0.05, 0.25, 0.02); },
   'hit-metal': () => { burst(3600, 0.04, 0.5); tone('triangle', 1900, 1750, 0.22, 0.22); tone('sine', 3130, 3000, 0.3, 0.1); },
   'hit-wood': () => { burst(800, 0.06, 0.7); tone('sine', 260, 120, 0.07, 0.4); },
+  smash: () => { burst(1100, 0.12, 0.9); burst(420, 0.2, 0.7, 0.02); tone('triangle', 330, 110, 0.12, 0.4); burst(2600, 0.06, 0.3, 0.09); },
   knock: () => { burst(900, 0.05, 0.6); tone('sine', 230, 130, 0.07, 0.5); },
   down: () => { tone('sawtooth', 620, 45, 0.7, 0.35); burst(1800, 0.25, 0.6); burst(500, 0.4, 0.5, 0.12); },
   bell: () => { tone('sine', 523, 520, 2.4, 0.4); tone('sine', 1409, 1400, 1.4, 0.14); },
@@ -281,6 +287,10 @@ const SOUNDS = {
   win: () => [523, 659, 784, 1047].forEach((f, i) => tone('square', f, f, 0.22, 0.2, i * 0.11)),
   lose: () => [440, 370, 294].forEach((f, i) => tone('square', f, f * 0.95, 0.3, 0.2, i * 0.17)),
 };
+
+export function setRain(amount) {
+  backdrop?.shower?.gain.setTargetAtTime(amount, ctx.currentTime, 0.8);
+}
 
 export function play(name, loud = 1, at = null) {
   if (!ctx || !SOUNDS[name] || loud < 0.005) return;
