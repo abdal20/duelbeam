@@ -178,6 +178,9 @@ export const FINISHES = {
 export const OUTFITS = {
   unit: { name: 'Unit', blurb: 'The robot everyone starts with.' },
   cadet: { name: 'Cadet', blurb: 'First day on the job. Has a cap.' },
+  gnash: { name: 'Gnash', blurb: 'Hammerhead. Never skips arm day. One gold tooth.' },
+  bamboo: { name: 'Bamboo', blurb: 'Heavyweight panda. Snacks on his own gear.' },
+  glitch: { name: 'Glitch', blurb: 'An arcade screen that learned to walk. Her face shows her mood.' },
   cowboy: { name: 'Sheriff', blurb: 'This harbor is not big enough for two.' },
   knight: { name: 'Knight', blurb: 'Polite, loud and very shiny.' },
   pumpkin: { name: 'Pumpkin', blurb: 'Glows in the dark. Cannot help it.' },
@@ -202,7 +205,7 @@ export const PRICES = {
     steel: 250, woodland: 250, desert: 250, arctic: 250, veteran: 300, carbon: 350, walnut: 350, tiger: 400, donut: 400, marble: 450, damascus: 450,
     glacier: 500, dragon: 550, hive: 600, circuit: 600, chrome: 700, royal: 800, magma: 900, galaxy: 900,
   },
-  outfit: { cowboy: 600, knight: 700, pumpkin: 700, ninja: 800, pirate: 900, astro: 900, cat: 900, dino: 1000, wizard: 1100, samurai: 1200, king: 1500 },
+  outfit: { gnash: 1300, bamboo: 1300, glitch: 1400, cowboy: 600, knight: 700, pumpkin: 700, ninja: 800, pirate: 900, astro: 900, cat: 900, dino: 1000, wizard: 1100, samurai: 1200, king: 1500 },
 };
 export const PACKS = {
   small: { name: 'Handful', coins: 500, cents: 199 },

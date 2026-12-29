@@ -652,6 +652,40 @@ test('Frostbite Outpost: tunnels, stairs, slopes and ice walls behave the same f
   b.send({ t: 'leave' });
 });
 
+test('sculpted characters: files are complete, small, and share one skeleton', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('public/js/heroes.js', import.meta.url), 'utf8');
+  const ids = [...source.match(/HEROES = \{([^}]*)\}/)[1].matchAll(/(\w+):/g)].map((m) => m[1]);
+  assert.deepEqual(ids, ['gnash', 'bamboo', 'glitch']);
+  let first = null;
+  for (const id of ids) {
+    assert.ok(OUTFITS[id] && PRICES.outfit[id] > 0, id);
+    const file = await readFile(new URL(`public/heroes/${id}.glb`, import.meta.url));
+    assert.equal(file.toString('latin1', 0, 4), 'glTF');
+    assert.equal(file.readUInt32LE(8), file.length);
+    assert.ok(file.length < 2.2e6, `${id} is ${file.length} bytes`);
+    const doc = JSON.parse(file.toString('utf8', 20, 20 + file.readUInt32LE(12)));
+    const bones = doc.skins[0].joints.map((j) => doc.nodes[j].name);
+    first ??= bones;
+    assert.deepEqual(bones, first);
+    assert.deepEqual(doc.meshes.map((m) => m.name), ['near', 'far']);
+    const [near, far] = doc.meshes.map((m) => doc.accessors[m.primitives[0].indices].count / 3);
+    assert.ok(near < 26000 && far < near * 0.5, `${id}: ${near} and ${far} triangles`);
+    assert.equal(doc.images.length, 3);
+    for (const key of ['shoulder', 'high', 'hip', 'neck', 'arm', 'fore', 'knuckle']) assert.ok(doc.extras.rig[key] > 0, `${id} ${key}`);
+  }
+});
+
+test('older characters keep their names and prices, and new ones must be bought', () => {
+  const before = { cowboy: 600, knight: 700, pumpkin: 700, ninja: 800, pirate: 900, astro: 900, cat: 900, dino: 1000, wizard: 1100, samurai: 1200, king: 1500 };
+  for (const [id, price] of Object.entries(before)) assert.equal(priceOf('outfit', id), price);
+  assert.equal(priceOf('outfit', 'unit'), 0);
+  assert.equal(priceOf('outfit', 'cadet'), 0);
+  assert.equal(cleanOutfit('gnash', []), 'unit');
+  assert.equal(cleanOutfit('gnash', ['outfit:gnash']), 'gnash');
+  assert.equal(cleanOutfit('king', ['outfit:king']), 'king');
+});
+
 test('bots walk, jump and fight on every map, and make room for people', () => {
   for (const id of Object.keys(MAPS)) {
     const world = new World('TEST', { online: true, map: id });

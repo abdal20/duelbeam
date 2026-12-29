@@ -191,7 +191,7 @@ export class World {
     const member = {
       id: this.nextId, ws, bot, token: bot ? null : randomBytes(16).toString('hex'), name: hidden || bot ? this.callsign() : name, typed: name, level,
       owned: arms, loadout: bot || !this.room ? arms : roomLoadout(arms, this.room.weapons), stats: freshStats(), finish: bot ? pick(Object.keys(FINISHES)) : cleanFinish(finish, owned),
-      outfit: bot ? pick(Object.keys(OUTFITS)) : cleanOutfit(outfit, owned), purse,
+      outfit: bot ? pick(Math.random() < 0.5 ? ['gnash', 'bamboo', 'glitch'] : Object.keys(OUTFITS)) : cleanOutfit(outfit, owned), purse,
       tags: 0, charge: 0, seq: 0, x: 0, z: 0, y: 0, vy: 0, yaw: 0, pitch: 0, past: [],
     };
     this.nextId += 1;

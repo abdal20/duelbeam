@@ -3,7 +3,8 @@ import { WEAPONS, FINISHES } from './rules.js';
 import { EYE, liveMap, refreshIce, floorAt, SPEED, LANE_BOOST, JUMP, cleanMap, glide, laneAt, castShot, aimFrom, throwBomb, rollBomb, BOMB, CELL } from './world-map.js';
 import { ICE_HP } from './frost-map.js';
 import { buildArena } from './arena.js';
-import { makeFighter, dropFighter, poseFighter, arm } from './fighter.js';
+import { HEROES, loadHeroes } from './heroes.js';
+import { makeFighter, dropFighter, poseFighter, arm, detailFor } from './fighter.js';
 import { Flyers, sendFlying } from './flyers.js';
 import { Effects, hitSpot, surfaceUnder } from './effects.js';
 import { settings } from './quality.js';
@@ -103,6 +104,10 @@ export class WorldGame {
     this.map = next;
     this.built = built;
     this.finishMap(next);
+    step(0.62, 'Getting characters');
+    /* A slow connection must not hold up the match. Characters that arrive late are swapped in when they do. */
+    const heroes = await Promise.race([loadHeroes(Object.keys(HEROES)), new Promise((done) => { setTimeout(done, 6000, []); })]);
+    for (const hero of heroes) if (hero) Object.values(hero.maps).forEach((map) => this.scene.renderer.initTexture(map));
     step(0.7, 'Preparing materials');
     await paint();
     await this.scene.warmSlowly();
@@ -118,8 +123,11 @@ export class WorldGame {
     this.scene.setMood(this.built);
     if (this.spare) return;
     this.spare = makeFighter('bone');
-    this.spare.group.visible = false;
-    this.scene.world.add(this.spare.group);
+    this.spareHero = makeFighter('bone', 'glitch');
+    for (const { group } of [this.spare, this.spareHero]) {
+      group.visible = false;
+      this.scene.world.add(group);
+    }
   }
 
   loadMap(id, again = false) {
@@ -171,6 +179,7 @@ export class WorldGame {
     this.scene.view.visible = true;
     this.others.forEach(({ model }) => dropFighter(model));
     if (this.spare) dropFighter(this.spare);
+    if (this.spareHero) dropFighter(this.spareHero);
     if (this.hero) dropFighter(this.hero);
     this.beams.forEach(({ mesh }) => disposeTree(mesh));
     this.blasts.forEach(({ group }) => disposeTree(group));
@@ -202,6 +211,7 @@ export class WorldGame {
     } else if (msg.t === 'roster') {
       this.list = [...msg.list].sort((a, b) => b.tags - a.tags || a.id - b.id);
       this.names = new Map(msg.list.map((m) => [m.id, m]));
+      loadHeroes(msg.list.map((m) => m.outfit));
       for (const [id, other] of this.others) {
         if (this.names.has(id)) continue;
         dropFighter(other.model);
@@ -740,6 +750,7 @@ export class WorldGame {
     if (model.group.visible && model.tag.visible) model.tag.write(this.name(id), hp);
     model.mesh.castShadow = model.carry.castShadow = this.live;
     if (WEAPONS[other.gun]) arm(model, other.gun);
+    detailFor(model, far);
     this.posing = spot.yaw ?? model.group.rotation.y;
     if (this.map.id === 'frost' && far < 18 && y > -1 && !(flags & 4) && time > (other.breathAt ?? 0)) {
       other.breathAt = time + 2.4 + Math.random() * 1.4;

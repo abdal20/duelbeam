@@ -22,6 +22,9 @@ export const SLEEVES = {
   dino: { glove: 0x3fa35a, palm: 0xbfe08a, sleeve: 0x3fa35a, plates: 'plastic', plate: 0xf2b33a, spikes: 0xf2b33a, claws: 0xfff3dc },
   wizard: { glove: 0x3a2a78, palm: 0x281c56, sleeve: 0x4a35a0, plates: 'cloth', plate: 0x6b52d0, cuff: 0x6b52d0, wide: true, trims: 0xffd45c },
   samurai: { glove: 0x23202a, palm: 0x3b2418, sleeve: 0x7d1420, plates: 'metal', plate: 0xa32332, slats: true, trims: 0xffc94a },
+  gnash: { glove: 0x23262d, palm: 0x14161b, sleeve: 0x3f6f8f, plates: 'cloth', plate: 0x3b404b, stripes: 0xff6a2b },
+  bamboo: { glove: 0x24222a, palm: 0x8a6a70, sleeve: 0x3f8a56, plates: 'fur', plate: 0x34313b, fur: true, claws: 0x4a4048 },
+  glitch: { glove: 0x1b1b24, palm: 0x101017, sleeve: 0x6a4bd8, plates: 'plastic', plate: 0xf0f0f7, puffy: true, rings: 0xff3f94 },
   king: { glove: 0xf3ead8, palm: 0xcfc2a6, sleeve: 0x7a1f8a, plates: 'metal', plate: 0xffc94a, cuff: 0xf7f2e8, trims: 0xffc94a },
 };
 

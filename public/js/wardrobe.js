@@ -1,4 +1,5 @@
 import { THREE } from './scene.js';
+import { isHero } from './heroes.js';
 import { makeFighter, dropFighter, poseFighter, arm } from './fighter.js';
 
 const FLOOR = { boxes: [] };
@@ -17,6 +18,13 @@ export class Wardrobe {
       this.model = makeFighter(finish, outfit);
       for (const part of ['shadow', 'ring', 'bubble', 'tag']) this.model[part].visible = false;
       this.model.mesh.frustumCulled = false;
+      /* Sculpted characters are taller, and hold the weapon low so their face is easy to see. */
+      if (isHero(outfit)) {
+        this.model.group.scale.setScalar(0.92);
+        this.model.rest = 0.85;
+      }
+      const mine = this.model;
+      mine.wait?.then(() => { mine.mesh.frustumCulled = false; });
       this.scene.guest = new THREE.Group().add(this.model.group);
       this.scene.hand.add(this.scene.guest);
     }

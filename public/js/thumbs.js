@@ -1,5 +1,6 @@
 import { THREE, carriedShape } from './scene.js';
 import { armorMaterial, armorUniforms, makeFighter, dropFighter, poseFighter, arm } from './fighter.js';
+import { isHero, heroNow, loadHero } from './heroes.js';
 import { FINISHES } from './rules.js';
 
 /* Small pictures of the real 3D models, drawn once and kept. One is drawn per frame, so lists stay smooth. */
@@ -40,6 +41,10 @@ export class Thumbs {
     while (this.queue.length) {
       const job = this.queue.shift();
       if (job.canvas.dataset.want !== job.key) continue;
+      if (job.kind === 'outfit' && isHero(job.id) && !heroNow(job.id)) {
+        loadHero(job.id).then((hero) => { if (hero) this.queue.push(job); });
+        continue;
+      }
       if (!this.kept.has(job.key)) {
         this.kept.set(job.key, this.draw(job));
         if (this.kept.size > 160) this.kept.delete(this.kept.keys().next().value);

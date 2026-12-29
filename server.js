@@ -37,6 +37,7 @@ const TYPES = {
   '.woff2': 'font/woff2',
   '.svg': 'image/svg+xml',
   '.jpg': 'image/jpeg',
+  '.glb': 'model/gltf-binary',
   '.txt': 'text/plain; charset=utf-8',
 };
 const CSP = [
@@ -100,7 +101,7 @@ export async function startServer(port = 3000, options = {}) {
         'X-Full-Size': info.size,
         'Content-Security-Policy': CSP,
         'X-Content-Type-Options': 'nosniff',
-        'Cache-Control': prefix === '/' && !path.startsWith('/models/') ? 'no-cache' : 'public, max-age=604800, no-transform',
+        'Cache-Control': prefix === '/' && !path.startsWith('/models/') && !path.startsWith('/heroes/') ? 'no-cache' : 'public, max-age=604800, no-transform',
       });
       if (req.method === 'HEAD') res.end();
       else if (small) res.end(small);
