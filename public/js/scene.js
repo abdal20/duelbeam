@@ -8,6 +8,7 @@ import { toyBuilders, TOY_STRIPES } from './toys.js';
 import { Flyers, sendFlying } from './flyers.js';
 import { Post, HAND_DEPTH } from './post.js';
 import { Mirror } from './mirror.js';
+import { ViewModel } from './viewmodel.js';
 
 const CORAL = 0xff5a47;
 const SKY = 0x7fd4ff;
@@ -571,8 +572,8 @@ export class Scene {
       material.normalMap = worn.normal;
       material.normalScale.setScalar(0.12);
     }
-    this.gun = new THREE.Group();
-    this.hand.add(this.gun);
+    this.view = new ViewModel(this.hand);
+    this.gun = this.view.gun;
     this.blasters = {};
     this.flyers = new Flyers(this.hand, 14);
     this.muzzle = new THREE.Object3D();
@@ -609,24 +610,37 @@ export class Scene {
     this.handSparks = new Sparks(this.hand, 160, 0.035);
     this.worldSparks = new Sparks(this.world, 260, 0.14);
 
-    this.backdrop = (() => {
-      const c = document.createElement('canvas');
-      c.width = 256;
-      c.height = 512;
-      const ctx = c.getContext('2d');
-      const fill = ctx.createRadialGradient(128, 215, 0, 128, 215, 256);
-      fill.addColorStop(0, '#5a3a70');
-      fill.addColorStop(0.55, '#2c1f3b');
-      fill.addColorStop(1, '#1b1424');
-      ctx.fillStyle = fill;
-      ctx.fillRect(0, 0, 256, 512);
+    const paint = (draw, w, h) => {
+      const c = Object.assign(document.createElement('canvas'), { width: w, height: h });
+      draw(c.getContext('2d'));
       const map = new THREE.CanvasTexture(c);
       map.colorSpace = THREE.SRGBColorSpace;
       return map;
-    })();
+    };
+    this.backdrop = paint((ctx) => {
+      const fill = ctx.createRadialGradient(256, 210, 0, 256, 210, 420);
+      fill.addColorStop(0, '#3b4752');
+      fill.addColorStop(0.45, '#1c232a');
+      fill.addColorStop(1, '#0b0e11');
+      ctx.fillStyle = fill;
+      ctx.fillRect(0, 0, 512, 512);
+      ctx.strokeStyle = '#ffffff09';
+      for (let i = -512; i < 512; i += 32) {
+        ctx.beginPath();
+        ctx.moveTo(i, 512);
+        ctx.lineTo(i + 512, 0);
+        ctx.stroke();
+      }
+    }, 512, 512);
+    this.street = this.backdrop;
+    new THREE.TextureLoader().load('/img/lobby.jpg', (map) => {
+      map.colorSpace = THREE.SRGBColorSpace;
+      this.street = map;
+    });
     this.stage = this.makeStage();
     this.hand.add(this.stage);
-    Object.assign(this, { twist: 0, kick: 0, lower: 0, heat: 0, yaw: 0, pitch: 0, spin: 0, mode: 'home', zoom: 1, aspect: 1, sight: 0, push: 0, pushed: 0, width: 1, height: 1 });
+    Object.assign(this, { close: 1, wantClose: 1, flourish: 0, heat: 0, yaw: 0, pitch: 0, spin: 0, mode: 'home', zoom: 1, aspect: 1, sight: 0, push: 0, pushed: 0, width: 1, height: 1 });
+    this.outfit = 'unit';
     this.setFinish('bone');
     this.setWeapon('pulse');
     this.listenForMotion(canvas.ownerDocument);
@@ -647,18 +661,24 @@ export class Scene {
     this.cone.position.y = 0.48;
     this.pool = halo(0xffffff, 2.6, 0.22);
     this.pool.position.set(0, 0.3, -0.7);
-    stage.add(top, base, ...this.rings, this.cone, this.pool);
-    this.patrol = ['scout', 'bruiser'].map((kind) => {
-      const { group } = makeDrone(kind);
-      group.scale.multiplyScalar(0.32);
-      group.children.at(-1).visible = false;
-      stage.add(group);
-      return group;
-    });
+    this.base = [top, base];
+    this.shade = new THREE.Mesh(new THREE.CircleGeometry(1, 40), new THREE.MeshBasicMaterial({ map: glowMap, color: 0x000000, transparent: true, opacity: 0.85, depthWrite: false }));
+    this.shade.rotation.x = -Math.PI / 2;
+    this.shade.position.y = -0.03;
+    stage.add(top, base, ...this.rings, this.cone, this.pool, this.shade);
+    const drops = 170;
+    const lines = new Float32Array(drops * 6);
+    for (let i = 0; i < drops; i += 1) {
+      const [x, y, z] = [(Math.random() - 0.5) * 7, Math.random() * 4.4, (Math.random() - 0.7) * 4];
+      lines.set([x, y, z, x + 0.012, y + 0.16 + Math.random() * 0.1, z], i * 6);
+    }
+    this.shower = [0, 1].map(() => new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(lines, 3)), new THREE.LineBasicMaterial({ color: 0xbfe9ff, transparent: true, opacity: 0.24, depthWrite: false })));
+    this.shower.forEach((line) => { line.frustumCulled = false; });
+    stage.add(...this.shower);
     const spots = new Float32Array(150).map(() => (Math.random() - 0.5) * 3);
     const dust = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(spots, 3));
     this.dust = new THREE.Points(dust, new THREE.PointsMaterial({
-      size: 0.022, map: glowMap, color: 0xffe9c4, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false,
+      size: 0.016, map: glowMap, color: 0xd8f4ff, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false,
     }));
     stage.add(this.dust);
     return stage;
@@ -681,7 +701,8 @@ export class Scene {
       this.pilot?.tilt(aim);
     });
     doc.addEventListener('pointermove', (e) => {
-      if (!e.buttons || e.target.closest?.('button, input, .panel')) return;
+      if (!e.buttons || e.target.closest?.('button, input, .panel, .scroll, .shelf, .sheet')) return;
+      if (this.pinching) return;
       if (this.mode !== 'play') {
         this.spin += e.movementX * 0.012;
         return;
@@ -691,6 +712,18 @@ export class Scene {
       this.pitch = THREE.MathUtils.clamp(this.pitch - e.movementY * 0.005, -1.3, 1.3);
       this.camera.quaternion.setFromEuler(new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ'));
     });
+  }
+
+  /* Fills the screen with the picture without stretching it, and lets it drift a little. */
+  frameBackdrop(map, time) {
+    const wide = map.image.width / map.image.height;
+    const zoom = 1.04;
+    const [x, y] = this.aspect > wide ? [1, wide / this.aspect] : [this.aspect / wide, 1];
+    map.repeat.set(x / zoom, y / zoom);
+    const middle = this.aspect > 0.95 ? 0.5 : 0.46;
+    const drift = settings.calm ? 0 : Math.sin(time * 0.13) * 0.008 + this.spin * 0.004;
+    map.offset.set(Math.max(0, Math.min(1 - map.repeat.x, middle - map.repeat.x / 2 + drift)), (1 - map.repeat.y) / 2);
+    map.updateMatrix();
   }
 
   resize(width = this.width, height = this.height) {
@@ -750,6 +783,19 @@ export class Scene {
     this.renderer.setRenderTarget(null);
   }
 
+  /* Compiles shaders in the background where the browser can do that. */
+  async warmSlowly() {
+    if (!this.renderer.extensions.has('KHR_parallel_shader_compile')) {
+      this.warm();
+      return;
+    }
+    const all = [[this.world, this.camera], [this.hand, this.handCamera]];
+    this.renderer.setRenderTarget(this.post?.main ?? null);
+    const jobs = all.map(([scene, camera]) => this.renderer.compileAsync(scene, camera));
+    this.renderer.setRenderTarget(null);
+    await Promise.race([Promise.all(jobs), new Promise((done) => { setTimeout(done, 6000); })]);
+  }
+
   takeOver(pilot) {
     this.pilot = pilot;
     this.sight = 0;
@@ -759,6 +805,7 @@ export class Scene {
 
   release() {
     this.pilot = null;
+    this.running = 0;
     this.sight = 0;
     Object.assign(this.sway, { x: 0, y: 0, yaw: 0, pitch: 0, roll: 0 });
     this.camera.position.set(0, 0, 0);
@@ -781,6 +828,13 @@ export class Scene {
   setFinish(id) {
     setSkin(shell.userData.skin, FINISHES[id]);
     trim.userData.skin.skinA.value.setHex(FINISHES[id].trim);
+    this.finish = id;
+    this.view.wear(this.outfit, id);
+  }
+
+  setOutfit(id) {
+    this.outfit = id;
+    this.view.wear(id, this.finish);
   }
 
   swatches() {
@@ -812,7 +866,7 @@ export class Scene {
     for (const [key, b] of Object.entries(this.blasters)) b.group.visible = key === id;
     this.muzzle.position.set(0, this.blasters[id].y, -this.blasters[id].muzzle);
     for (const part of [this.flare, this.star, this.ball, this.cone, this.pool, ...this.rings]) part.material.color.setHex(color);
-    this.lower = 1;
+    this.view.hold(id, this.blasters[id], this.mode !== 'play');
   }
 
   shoot(hit, reach = 14) {
@@ -820,10 +874,9 @@ export class Scene {
     let { color } = WEAPONS[this.weapon];
     if (fx === 'rainbow') color = new THREE.Color().setHSL((performance.now() / 700) % 1, 1, 0.6).getHex();
     this.sinceShot = 0;
-    this.kick = Math.min(1.6, this.kick + kick);
+    this.view.fire(kick);
     this.heat = 1;
     this.muzzle.rotation.z = Math.random() * 3;
-    this.twist = Math.random() * 2 - 1;
     this.gun.updateMatrixWorld(true);
     const from = this.muzzle.getWorldPosition(new THREE.Vector3());
     const ahead = new THREE.Vector3(0, 0, -1);
@@ -873,12 +926,11 @@ export class Scene {
     this.arcLife = Math.max(0, (this.arcLife ?? 0) - dt * 9);
     this.arc.visible = this.arc2.visible = this.arcLife > 0;
     this.arc.material.opacity = this.arc2.material.opacity = this.arcLife;
-    const manual = blaster.manual || this.weapon === 'pump' || this.weapon === 'marksman';
+    const manual = blaster.manual || this.weapon === 'pump';
     const cycle = manual ? THREE.MathUtils.clamp((this.sinceShot - 0.22) / 0.42, 0, 1) : THREE.MathUtils.clamp(this.sinceShot / 0.11, 0, 1);
-    if (blaster.slide) blaster.slide.position.z = Math.sin(cycle * Math.PI) * blaster.travel;
-    if (blaster.mag) blaster.mag.position.y = -Math.max(0, this.lower - 0.15) * 0.55;
+    if (blaster.slide && this.weapon !== 'marksman') blaster.slide.position.z = Math.sin(cycle * Math.PI) * blaster.travel;
     if (blaster.spinner) {
-      const wanted = blaster.always ? 0.5 + this.heat * 2 : (this.sinceShot < 0.2 ? 1 : 0) + (blaster.pace > 20 ? 0 : this.lower * 1.4);
+      const wanted = blaster.always ? 0.5 + this.heat * 2 : (this.sinceShot < 0.2 ? 1 : 0) + 0;
       blaster.speed += (wanted - blaster.speed) * Math.min(1, dt * (blaster.pace > 20 ? 5 : 30));
       blaster.spinner.rotation.z += blaster.speed * dt * blaster.pace;
     }
@@ -888,9 +940,7 @@ export class Scene {
     const { mode } = this;
     const blaster = this.blasters[this.weapon];
     const staged = mode === 'home' || mode === 'armory';
-    this.kick *= Math.exp(-dt * 11);
     this.heat = Math.max(0, this.heat - dt * 11);
-    this.lower += ((reloading ? 1 : 0) - this.lower) * Math.min(1, dt * 9);
     this.flare.material.opacity = this.heat;
     this.flare.scale.setScalar(0.2 + this.heat * 0.5);
     this.star.material.opacity = this.heat;
@@ -915,52 +965,74 @@ export class Scene {
     this.flyers.update(dt);
     tickSkins(time % 600);
     const pulse = 0.82 + Math.sin(time * (over ? 22 : 4)) * 0.18;
-    blaster.energy.color.setHex(over ? 0xffffff : WEAPONS[this.weapon].color).multiplyScalar(pulse + this.heat * 0.6);
-    blaster.bloom.material.opacity = (over ? 0.9 : 0.4) * pulse;
+    blaster.energy.color.setHex(over ? 0xffffff : WEAPONS[this.weapon].color).multiplyScalar((pulse + this.heat * 0.6) * (staged ? 1 : this.view.energy));
+    blaster.bloom.material.opacity = (over ? 0.9 : 0.4) * pulse * (staged ? 1 : this.view.energy);
 
-    if (this.guest) this.guest.visible = mode === 'armory' && this.showGuest;
+    if (this.guest) this.guest.visible = staged && this.showGuest;
     this.gun.visible = mode !== 'off' && !this.guest?.visible;
+    this.view.armsVisible = !staged && mode !== 'off';
+    if (staged && !this.wasStaged) this.view.settleParts();
+    this.wasStaged = staged;
     this.stage.visible = staged;
     if (staged) {
       const wide = this.aspect > 0.95;
-      const depth = wide ? -2.5 : -2.3;
-      const size = Math.min(0.84, (wide ? 1.35 : 0.72) / blaster.length) * (wide ? 1.35 : mode === 'armory' ? (this.aspect > 0.52 ? 0.72 : 0.92) : 1);
-      const x = wide ? this.aspect * 0.42 : 0;
-      const y = wide ? 0.05 : mode === 'armory' ? (this.aspect > 0.52 ? 0.62 : 0.52) : 0.17;
-      const angle = 1.85 + this.spin + (mode === 'armory' ? time * 0.45 : Math.sin(time * 0.5) * 0.45);
-      const shift = blaster.middle * size;
-      this.gun.scale.setScalar(size);
-      this.gun.rotation.set(0, angle, 0);
-      this.gun.position.set(x - Math.sin(angle) * shift, y + Math.sin(time * 1.3) * 0.015, depth - Math.cos(angle) * shift);
-      this.stage.position.set(x, y - (mode === 'armory' && !wide ? 0.33 : 0.4), depth);
-      this.stage.scale.setScalar(wide ? 1.1 : mode === 'armory' ? 0.55 : 0.68);
-      this.stage.rotation.x = 0.12;
-      if (this.guest) {
-        this.guest.position.copy(this.stage.position).add(new THREE.Vector3(0, wide ? -0.02 : 0.025, 0));
-        this.guest.scale.setScalar(wide ? 0.44 : this.aspect > 0.52 ? 0.25 : 0.31);
-        this.guest.rotation.y = 0.35 + this.spin + Math.sin(time * 0.5) * 0.4;
+      const home = mode === 'home';
+      this.close += (this.wantClose - this.close) * Math.min(1, dt * 10);
+      this.flourish = Math.max(0, this.flourish - dt / 1.5);
+      const f = this.flourish;
+      const turn = f > 0 ? (1 - (1 - f) ** 3) * Math.PI * 2 : 0;
+      this.stage.scale.setScalar(1);
+      this.stage.rotation.x = 0;
+      for (const part of [...this.base, this.cone, this.dust]) part.visible = !home;
+      for (const part of [...this.shower, this.shade]) part.visible = home;
+      this.rings.forEach((ring, i) => { ring.visible = !home || i > 0; });
+      if (home) {
+        const depth = wide ? -3.2 : -3.35;
+        const x = wide ? this.aspect * 0.52 : 0.12;
+        const feet = wide ? -1.12 : -0.52;
+        const size = wide ? 1.16 : 0.86;
+        this.stage.position.set(x + Math.sin(time * 0.21) * 0.02, feet, depth);
+        this.rings.forEach((ring, i) => { ring.scale.setScalar(0.72 + Math.sin(time * 1.6 - i) * 0.01); ring.position.y = 0; });
+        this.shower.forEach((line, i) => { line.position.y = -(((time * 5.6) / 4.4 + i * 0.5) % 1) * 4.4 * 2 + 4.4 + (i ? 0 : 0); });
+        if (this.guest) {
+          this.guest.position.copy(this.stage.position);
+          this.guest.scale.setScalar(size);
+          this.guest.rotation.y = (wide ? -0.32 : -0.12) + this.spin + Math.sin(time * 0.4) * 0.12;
+        }
+      } else {
+        const depth = wide ? -2.5 : -2.3;
+        const size = Math.min(0.9, (wide ? 1.5 : 0.8) / blaster.length) * this.close;
+        const x = wide ? -this.aspect * 0.52 : 0;
+        const y = wide ? 0.08 : 0.34;
+        const angle = -1.25 + this.spin + Math.sin(time * 0.45) * 0.3 + turn;
+        const shift = blaster.middle * size;
+        this.gun.scale.setScalar(size);
+        this.gun.rotation.set(Math.sin(turn / 2) * 0.35, angle, Math.sin(turn / 2) * 0.5, 'XYZ');
+        this.gun.position.set(x - Math.sin(angle) * shift, y + Math.sin(time * 1.3) * 0.015 + Math.sin(turn / 2) * 0.12, depth - Math.cos(angle) * shift);
+        this.stage.position.set(x, y - 0.42, depth);
+        this.stage.scale.setScalar(wide ? 0.95 : 0.62);
+        this.stage.rotation.x = 0.12;
+        this.rings.forEach((ring, i) => { ring.scale.setScalar(1 + Math.sin(time * 1.6 - i) * 0.012); ring.position.y = [0.03, -0.045, -0.09][i]; });
+        if (this.guest) {
+          const tall = (wide ? 0.74 : 0.52) * this.close;
+          this.guest.position.set(x + (wide ? 0.12 : 0.24), (wide ? -0.72 : -0.14) - (this.close - 1) * (wide ? 0.85 : 0.62), depth);
+          this.guest.scale.setScalar(tall);
+          this.guest.rotation.y = 0.3 + this.spin + Math.sin(time * 0.5) * 0.2 + turn;
+          if (this.guest.visible) {
+            this.stage.position.copy(this.guest.position).y -= 0.03 * this.close;
+            this.stage.scale.setScalar(tall * 0.72);
+          }
+        }
+        this.cone.material.opacity = 0.045 + Math.sin(time * 2) * 0.012;
+        this.dust.rotation.y = time * 0.03;
       }
-      this.cone.material.opacity = 0.045 + Math.sin(time * 2) * 0.012;
-      this.rings.forEach((ring, i) => ring.scale.setScalar(1 + Math.sin(time * 1.6 - i) * 0.012));
-      this.patrol.forEach((drone, i) => {
-        const a = time * (i ? 0.5 : 0.37) + i * 2;
-        drone.visible = mode === 'home';
-        drone.position.set((wide ? 0.5 : 0.62) + Math.sin(a) * 0.22, 1.12 + i * 0.42 + Math.sin(time * 1.4 + i) * 0.05, -0.5 - i * 0.5);
-        drone.rotation.set(0.15, -0.35 + Math.cos(a) * 0.4, -Math.cos(a) * 0.2);
-      });
-      this.dust.rotation.y = time * 0.03;
     } else {
-      const { sway, sight } = this;
-      const x = (this.aspect > 0.8 ? 0.12 : 0.045) * (1 - sight);
-      const long = WEAPONS[this.weapon].classic && blaster.length > 0.9 ? 0.05 : 0;
-      const tuck = Math.sin(Math.min(1, this.lower) * Math.PI) * 0.12;
-      this.gun.position.set(x + sway.x, -0.33 + (WEAPONS[this.weapon].classic ? 0.01 : -0.02) - long * 0.4 - this.lower * 0.24 + Math.sin(time * 1.7) * 0.004 + sway.y + sight * 0.035, -0.95 + this.kick * 0.1 + sight * 0.05);
-      this.gun.rotation.set(0.1 + this.kick * 0.16 - this.lower * 0.5 + sway.pitch - sight * 0.035, 0.06 * (1 - sight) + sway.yaw + this.twist * this.kick * 0.05, this.lower * 0.4 + sway.roll + this.twist * this.kick * 0.07 + tuck);
-      this.gun.scale.setScalar(0.6);
+      this.view.update(dt, time, { progress: reloading, sway: this.sway, sight: this.sight, aspect: this.aspect, moving: this.running ?? 0 });
     }
     this.handSparks.update(dt);
     this.worldSparks.update(dt);
-    this.hand.background = staged ? this.backdrop : null;
+    this.hand.background = staged ? (mode === 'home' ? this.street : this.backdrop) : null;
+    if (staged) this.frameBackdrop(this.hand.background, time);
     const { renderer } = this;
     if (this.pilot && !staged && this.built) {
       if (this.quality.tick(dt * 1000)) {

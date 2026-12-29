@@ -9,7 +9,7 @@ export class Wallet {
     this.onChange = onChange;
     this.key = read('wallet');
     this.owned = (read('owned') ?? '').split(',').filter(Boolean);
-    Object.assign(this, { coins: null, streak: 0, bonusReady: false, selling: false, test: true, saved: true, leftToday: 0 });
+    Object.assign(this, { coins: null, xp: Number(read('xp')) || 0, streak: 0, bonusReady: false, selling: false, test: true, saved: true, leftToday: 0 });
   }
 
   get ready() {
@@ -40,7 +40,8 @@ export class Wallet {
   }
 
   take(data) {
-    for (const name of ['coins', 'streak', 'bonusReady', 'test', 'saved', 'leftToday']) if (data[name] !== undefined) this[name] = data[name];
+    if (data.xp !== undefined) write('xp', data.xp);
+    for (const name of ['coins', 'xp', 'streak', 'bonusReady', 'test', 'saved', 'leftToday']) if (data[name] !== undefined) this[name] = data[name];
     if (data.selling !== undefined) this.selling = data.selling && !native;
     if (data.key) {
       this.key = data.key;

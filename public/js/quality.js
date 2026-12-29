@@ -90,13 +90,14 @@ export class Quality {
   }
 }
 
-const LIMITS = { fov: [65, 100, 78], shake: [0, 100, 100], look: [40, 200, 100], volume: [0, 100, 100], ambience: [0, 100, 70] };
+const LIMITS = { fov: [65, 100, 78], shake: [0, 100, 100], look: [40, 200, 100], volume: [0, 100, 100], ambience: [0, 100, 70], ads: [30, 150, 80], assist: [0, 100, 50], hud: [70, 130, 100], solid: [30, 100, 90], lefty: [0, 1, 0], hand: [0, 1, 0], hold: [0, 1, 0], haptics: [0, 1, 1], calm: [0, 1, 0], colors: [0, 2, 0] };
 export const settings = {};
 for (const [key, [low, high, usual]] of Object.entries(LIMITS)) {
-  const saved = Number(read(key) ?? NaN);
+  const saved = read(key) === null ? NaN : Number(read(key));
   settings[key] = saved >= low && saved <= high ? saved : usual;
 }
 if (read('shake') === null && matchMedia('(prefers-reduced-motion: reduce)').matches) settings.shake = 0;
+if (read('calm') === null && matchMedia('(prefers-reduced-motion: reduce)').matches) settings.calm = 1;
 export function setSetting(key, value) {
   settings[key] = value;
   write(key, value);

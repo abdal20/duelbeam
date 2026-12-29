@@ -4,6 +4,7 @@ import { Shape } from './surfaces.js';
 import { FINISHES, MAX_HP } from './rules.js';
 import { dressUp, BACKS } from './outfits.js';
 import { groundAt } from './world-map.js';
+import { styleOf } from './viewmodel.js';
 
 const PART = { shell: 0, trim: 1, dark: 2, light: 3, metal: 5, plastic: 6, glow: 7, cloth: 8 };
 const CARRY = 0.86;
@@ -76,7 +77,13 @@ function buildBody(outfit) {
     add(`fore${side}`, 'shell', pipe(0.054, 0.045, 0.17, 10), place(0, -0.12, 0));
     add(`fore${side}`, 'dark', pipe(0.036, 0.034, FORE), place(0, -FORE / 2, 0));
     add(`fore${side}`, 'light', pipe(0.0475, 0.0465, 0.012, 16), place(0, -0.19, 0));
-    add(`fore${side}`, 'dark', block(0.06, 0.09, 0.075), place(0, -FORE - 0.015, 0));
+    add(`fore${side}`, 'dark', ball(0.04, 12, 9), place(0, -FORE - 0.012, 0, 0.8, 1.15, 1));
+    add(`fore${side}`, 'trim', block(0.034, 0.05, 0.026, 0.01), place(s * 0.022, -FORE + 0.012, 0));
+    for (let f = 0; f < 4; f += 1) {
+      add(`fore${side}`, 'dark', ball(0.0135, 8, 6), place(s * 0.014, -FORE - 0.052, -0.027 + f * 0.018, 1, 1.5, 0.8, 0, 0, s * 0.5));
+      add(`fore${side}`, 'dark', ball(0.0125, 8, 6), place(-s * 0.012, -FORE - 0.06, -0.027 + f * 0.018, 1.5, 1, 0.8));
+    }
+    add(`fore${side}`, 'dark', ball(0.0135, 8, 6), place(-s * 0.03, -FORE - 0.02, -0.02, 0.9, 1.9, 0.9, 0, 0, s * 0.3));
     add(`thigh${side}`, 'dark', pipe(0.054, 0.046, THIGH), place(0, -THIGH / 2, 0));
     add(`thigh${side}`, 'shell', block(0.13, 0.27, 0.14, 0.04), place(s * 0.008, -0.17, -0.012));
     add(`thigh${side}`, 'trim', block(0.02, 0.13, 0.08, 0.008), place(s * 0.078, -0.17, 0));
@@ -155,7 +162,7 @@ function nameTag() {
   return sprite;
 }
 
-function armorUniforms(look) {
+export function armorUniforms(look) {
   const uniforms = skinUniforms();
   setSkin(uniforms, look, 0.55);
   return Object.assign(uniforms, {
@@ -164,7 +171,7 @@ function armorUniforms(look) {
   });
 }
 
-function armorMaterial(uniforms) {
+export function armorMaterial(uniforms) {
   const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 1, side: THREE.DoubleSide });
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -247,7 +254,11 @@ export function arm(model, id) {
   const { geometry, muzzle, y } = carriedShape(id);
   model.carry.geometry = geometry;
   model.tip.set(0, y * CARRY, 0.1 - muzzle * CARRY);
-  model.reach = Math.min(0.2, Math.max(-0.05, muzzle * 0.36 - 0.13));
+  model.style = styleOf(id);
+  model.stance = STANCE[model.style] ?? STANCE.rifle;
+  model.draw = model.holdingOnce ? 1 : 0;
+  model.holdingOnce = true;
+  model.reach = ['pistol', 'revolver', 'onehand'].includes(model.style) ? -0.09 : Math.min(0.2, Math.max(-0.05, muzzle * 0.36 - 0.13));
 }
 
 export function dropFighter({ group, tag, mesh }) {
@@ -261,6 +272,8 @@ const V = Array.from({ length: 14 }, () => new THREE.Vector3());
 const basis = new THREE.Matrix4();
 const euler = new THREE.Euler();
 const tilt = new THREE.Quaternion();
+const basisTurn = new THREE.Quaternion();
+const sideways = new THREE.Vector3(1, 0, 0);
 const [xAxis, yAxis, zAxis] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
 
 function hang(bone, from, to, front) {
@@ -282,6 +295,16 @@ function bend(from, target, upper, lower, pole, joint) {
   return joint.copy(from).addScaledVector(way, along).addScaledVector(side, out);
 }
 
+/* x, y, z: where the gun sits against the body. run: how it is carried while running (pitch, yaw, roll, drop). */
+const STANCE = {
+  rifle: { x: 0.1, y: -0.03, z: -0.36, run: [-0.5, 0.75, 0.25, 0.1] }, smg: { x: 0.09, y: -0.05, z: -0.38, run: [-0.35, 0.6, 0.3, 0.08] },
+  sniper: { x: 0.1, y: -0.01, z: -0.34, run: [-0.55, 0.8, 0.2, 0.12] }, shotgun: { x: 0.1, y: -0.04, z: -0.34, run: [0.7, 0.55, 0.3, 0.06] }, lever: { x: 0.1, y: -0.04, z: -0.34, run: [0.7, 0.55, 0.3, 0.06] },
+  heavy: { x: 0.15, y: -0.2, z: -0.27, run: [-0.15, 0.25, 0.1, 0.03] }, launcher: { x: 0.16, y: -0.15, z: -0.29, run: [-0.2, 0.3, 0.15, 0.04] }, bow: { x: 0.08, y: -0.03, z: -0.36, run: [-0.3, 0.6, 0.6, 0.08] },
+  pistol: { x: 0.03, y: 0.02, z: -0.46, run: [0.75, 0.2, 0.1, 0.08] }, revolver: { x: 0.03, y: 0.02, z: -0.45, run: [0.8, 0.2, 0.1, 0.06] }, onehand: { x: 0.12, y: -0.04, z: -0.42, run: [0.5, 0.3, 0.3, 0.1] },
+  energy: { x: 0.09, y: -0.05, z: -0.36, run: [-0.4, 0.65, 0.25, 0.09] }, toy: { x: 0.1, y: -0.08, z: -0.36, run: [-0.25, 0.5, 0.35, 0.08] },
+};
+/* What a character does while standing around: how often, and which of look, check, hop, wave, shrug. */
+const HABITS = { unit: ['look', 'check'], cadet: ['wave', 'look'], cowboy: ['check', 'look'], knight: ['shrug', 'check'], pumpkin: ['look', 'shrug'], ninja: ['look'], pirate: ['wave', 'check'], astro: ['wave', 'hop'], cat: ['look', 'shrug'], dino: ['hop', 'look'], wizard: ['shrug', 'look'], samurai: ['check'], king: ['wave', 'shrug'] };
 const BACK = new THREE.Vector3(0, 0, 1);
 const KNEE = new THREE.Vector3(0, 0.1, -1);
 const ease = (rate, dt) => 1 - Math.exp(-rate * dt);
@@ -313,6 +336,12 @@ export function poseFighter(model, map, { x, y, z, yaw, pitch }, time, dt, id, e
   model.air += ((flying ? 1 : 0) - model.air) * ease(flying ? 14 : 20, dt);
   model.land *= Math.exp(-dt * 7);
   model.kick *= Math.exp(-dt * 13);
+  model.quiet = (model.quiet ?? 3) + dt;
+  model.draw = Math.max(0, (model.draw ?? 0) - dt * 3.2);
+  if (model.reload) {
+    model.reload.age += dt;
+    if (model.reload.age >= model.reload.time) model.reload = null;
+  }
   group.position.set(x, y, z);
   group.rotation.y = yaw;
 
@@ -330,11 +359,20 @@ export function poseFighter(model, map, { x, y, z, yaw, pitch }, time, dt, id, e
   model.lean += (Math.max(-0.2, Math.min(0.24, -model.vz * 0.035 - (model.vz - before) * 0.18)) - model.lean) * ease(9, dt);
   model.side += (Math.max(-0.14, Math.min(0.14, -model.vx * 0.025)) - model.side) * ease(9, dt);
 
+  const calm = speed < 0.3 && !flying && model.quiet > 2.5 && !model.reload ? 1 : 0;
+  model.idle = calm ? (model.idle ?? 0) + dt : 0;
+  const habits = HABITS[model.outfit] ?? HABITS.unit;
+  const turnTime = 6.5 + (id % 4);
+  const turnNo = Math.floor(model.idle / turnTime);
+  const into = turnNo > 0 ? (model.idle % turnTime) / 2.4 : 1;
+  const act = into < 1 ? habits[(turnNo + id) % habits.length] : '';
+  const act1 = act ? Math.sin(into * Math.PI) : 0;
+  const act3 = act ? Math.sin(into * Math.PI * 6) * act1 : 0;
   const wave = model.phase * Math.PI * 4;
   const bob = Math.cos(wave + 0.7) * 0.026 * moving;
   const breath = Math.sin(time * 1.9 + id) * 0.006 * (1 - moving);
   const crouch = 0.035 + moving * 0.03 + model.land * 0.24 + model.air * 0.02;
-  const hips = V[0].set(0, 0.95 - crouch + bob + breath, model.lean * -0.12);
+  const hips = V[0].set(0, 0.95 - crouch + bob + breath + (act === 'hop' ? Math.abs(act3) * 0.09 - act1 * 0.06 : 0), model.lean * -0.12);
   euler.set(-model.lean * 0.5, model.twist * 0.8, model.side * 0.6 + Math.sin(wave / 2) * 0.03 * moving);
   bones.hips.position.copy(hips);
   bones.hips.quaternion.setFromEuler(euler);
@@ -385,7 +423,7 @@ export function poseFighter(model, map, { x, y, z, yaw, pitch }, time, dt, id, e
   bones.chest.quaternion.setFromEuler(euler.set(pitch * 0.4 - model.lean + model.kick * 0.09 - model.land * 0.25, -0.16 + model.twist * 0.18, model.side, 'YXZ'));
   euler.order = 'XYZ';
   bones.head.position.set(0, 0.425, -0.005).applyQuaternion(bones.chest.quaternion).add(chest);
-  bones.head.quaternion.setFromEuler(euler.set(pitch * 0.85 - model.lean * 0.3, 0, model.side * 0.3));
+  bones.head.quaternion.setFromEuler(euler.set(pitch * 0.85 - model.lean * 0.3 + (model.reload ? 0.28 : 0) * -1 + (act === 'check' ? -act1 * 0.35 : 0), act === 'look' ? Math.sin(into * Math.PI * 2) * 0.85 : 0, model.side * 0.3 + (act === 'shrug' ? act3 * 0.16 : 0)));
 
   if (model.back) {
     const pulled = Math.max(-0.15, Math.min(1.15, -model.vz * 0.17 + (speedY < 0 ? -speedY * 0.06 : 0))) + 0.06 + Math.sin(time * 5.2 + id) * 0.035 * (0.4 + moving);
@@ -401,9 +439,18 @@ export function poseFighter(model, map, { x, y, z, yaw, pitch }, time, dt, id, e
     }
   }
 
-  tilt.setFromEuler(euler.set(pitch + model.kick * 0.14, 0, 0));
+  const stance = model.stance ?? STANCE.rifle;
+  const r = model.reload ? model.reload.age / model.reload.time : 0;
+  const busy = model.reload ? Math.min(1, r * 7, (1 - r) * 6) : 0;
+  const running = moving * Math.min(1, Math.max(0, (speed - 2.6) / 1.6)) * (model.quiet > 1.1 && !model.reload ? 1 : 0);
+  model.carryRun = (model.carryRun ?? 0) + (running - (model.carryRun ?? 0)) * ease(running ? 5 : 14, dt);
+  const cr = model.carryRun;
+  const swap = Math.sin(Math.min(1, model.draw) * Math.PI);
+  const slam = model.reload ? Math.exp(-(((r - 0.62) * 22) ** 2)) : 0;
+  tilt.setFromEuler(euler.set(pitch * (1 - cr) + model.kick * 0.14 + stance.run[0] * cr + busy * 0.34 + slam * 0.18 - swap * 0.8 + (act === 'check' ? act1 * 0.5 : 0), stance.run[1] * cr + busy * 0.22 + (act === 'check' ? act1 * 0.5 : 0), stance.run[2] * cr - busy * 0.35 + (act === 'check' ? -act1 * 0.5 : 0) + Math.sin(wave / 2) * 0.05 * cr, 'YXZ'));
+  euler.order = 'XYZ';
   const pivot = V[8].set(0.02, 0.27, 0).applyQuaternion(bones.chest.quaternion).add(chest);
-  const gun = bones.gun.position.set(0.1, -0.03 + Math.sin(wave) * 0.008 * moving, -0.36 + model.kick * 0.06).applyQuaternion(tilt).add(pivot);
+  const gun = bones.gun.position.set(stance.x * (1 - cr * 0.5), stance.y + Math.sin(wave) * (0.008 + cr * 0.014) * moving - stance.run[3] * cr + busy * 0.02 - swap * 0.16, stance.z * (1 - cr * 0.18) + busy * 0.05 + model.kick * 0.06).applyQuaternion(basisTurn.setFromAxisAngle(sideways, pitch * (1 - cr))).add(pivot);
   bones.gun.quaternion.copy(tilt);
   model.carry.quaternion.copy(tilt);
   model.carry.position.copy(V[2].set(0, 0, 0.1).applyQuaternion(tilt).add(gun));
@@ -412,6 +459,14 @@ export function poseFighter(model, map, { x, y, z, yaw, pitch }, time, dt, id, e
     const side = i ? 'R' : 'L';
     const shoulder = V[9].set(sign * 0.232, 0.29, 0).applyQuaternion(bones.chest.quaternion).add(chest);
     const hand = V[10].set(sign * 0.012, i ? -0.06 : -0.045, i ? 0.11 : -model.reach).applyQuaternion(tilt).add(gun);
+    if (!i && model.reload) {
+      const away = r < 0.2 ? r / 0.2 : r < 0.36 ? 1 : r < 0.6 ? 1 - (r - 0.36) / 0.24 : 0;
+      const at = V[2].set(-0.02, -0.13, 0.02).applyQuaternion(tilt).add(gun);
+      hand.lerp(at, Math.min(1, busy * 1.4));
+      hand.lerp(V[2].set(-0.17, 0.02, -0.06).applyQuaternion(bones.hips.quaternion).add(hips), away * away * (3 - 2 * away));
+    }
+    if (!i && act === 'wave') hand.lerp(V[2].set(-0.34 + act3 * 0.1, 0.62, -0.16).add(hips), Math.min(1, act1 * 1.8));
+    if (!i && act === 'shrug') hand.lerp(V[2].set(-0.36, 0.2 + act3 * 0.05, -0.24).add(hips), Math.min(1, act1 * 1.6));
     const elbow = bend(shoulder, hand, ARM, FORE + 0.02, V[11].set(sign * 0.75, -1, 0.35), V[6]);
     hang(bones[`arm${side}`], shoulder, elbow, BACK);
     hang(bones[`fore${side}`], elbow, hand, BACK);

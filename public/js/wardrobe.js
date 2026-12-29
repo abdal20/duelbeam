@@ -37,9 +37,13 @@ export class Wardrobe {
     this.look = '';
   }
 
+  cheer() {
+    this.happy = 1.4;
+  }
+
   update(now, dt) {
     if (!this.model || !this.scene.showGuest) return;
     this.model.bubble.visible = false;
-    poseFighter(this.model, FLOOR, { x: 0, y: 0, z: 0, yaw: Math.PI, pitch: -0.42 }, now / 1000, dt, 1, null);
+    poseFighter(this.model, FLOOR, { x: 0, y: 0, z: 0, yaw: Math.PI, pitch: this.scene.mode === 'home' ? -0.3 : -0.36 }, now / 1000, dt, 1, null);
   }
 }

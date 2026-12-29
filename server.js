@@ -9,9 +9,10 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import {
   WEAPONS, MAX_HP, SHIELD_HP, ROUND_MS, WINS_NEEDED, OVER_MS, CHILL_MS, CHILL_SLOW,
-  damageFor, fullAmmo, cleanLoadout, cleanFinish, EARN,
+  damageFor, fullAmmo, cleanLoadout, cleanFinish, EARN, XP, levelOf,
 } from './public/js/rules.js';
 import { World } from './world.js';
+import { WORLD_SIZE } from './public/js/world-map.js';
 import { openBank } from './bank.js';
 import { makeShop } from './shop.js';
 
@@ -35,6 +36,8 @@ const TYPES = {
   '.wasm': 'application/wasm',
   '.woff2': 'font/woff2',
   '.svg': 'image/svg+xml',
+  '.jpg': 'image/jpeg',
+  '.txt': 'text/plain; charset=utf-8',
 };
 const CSP = [
   "default-src 'self'",
@@ -113,10 +116,10 @@ export async function startServer(port = 3000, options = {}) {
   };
   const broadcast = (room, msg) => room.players.forEach((p) => send(p, msg));
 
-  const reward = (p, amount, why) => {
+  const reward = (p, amount, why, xp = 0) => {
     if (!p.purse) return;
-    bank.earn(p.purse, amount).then((wallet) => {
-      if (wallet) send(p, { t: 'coins', add: wallet.extra, coins: wallet.coins, why, full: wallet.earned >= EARN.dailyCap });
+    bank.earn(p.purse, amount, xp).then((wallet) => {
+      if (wallet) send(p, { t: 'coins', add: wallet.extra, coins: wallet.coins, xp: wallet.xp, gained: xp, why, full: wallet.earned >= EARN.dailyCap });
     }).catch((error) => console.error('Coins were not saved:', error.message));
   };
 
@@ -162,7 +165,7 @@ export async function startServer(port = 3000, options = {}) {
     room.winner = winner?.id ?? null;
     if (winner && winner.score >= WINS_NEEDED) {
       setPhase(room, 'matchEnd');
-      if (Date.now() - room.startedAt > (options.fairMatchMs ?? 25000)) room.players.forEach((p) => reward(p, p === winner ? EARN.matchWin : EARN.matchPlayed, p === winner ? 'You won the duel' : 'You finished the duel'));
+      if (Date.now() - room.startedAt > (options.fairMatchMs ?? 25000)) room.players.forEach((p) => reward(p, p === winner ? EARN.matchWin : EARN.matchPlayed, p === winner ? 'You won the duel' : 'You finished the duel', p === winner ? XP.duelWin : XP.duelPlayed));
     } else {
       setPhase(room, 'roundEnd', roundEndMs, () => {
         room.round += 1;
@@ -226,8 +229,8 @@ export async function startServer(port = 3000, options = {}) {
     return code;
   };
 
-  const openWorld = (online, map) => {
-    const world = new World(newCode(), { ...options.world, online, map, reward, onEmpty: (w) => worlds.delete(w.code) });
+  const openWorld = (online, map, room = null) => {
+    const world = new World(newCode(), { ...options.world, online, map, room, reward, onEmpty: (w) => worlds.delete(w.code) });
     worlds.set(world.code, world);
     return world;
   };
@@ -237,18 +240,29 @@ export async function startServer(port = 3000, options = {}) {
     ws.member = member;
   };
 
+  /* What the room browser shows. Only rooms whose host chose to be public, and quick matches. */
+  const listRooms = () => [...worlds.values()].filter((w) => w.room?.open || w.online).slice(0, 60).map((w) => ({
+    code: w.code, name: w.room?.name ?? w.map.name, map: w.map.id, people: w.people.length, bots: w.room ? (w.room.mode === 'people' ? 0 : w.room.bots) : w.members.length - w.people.length,
+    max: w.room?.max ?? WORLD_SIZE, mode: w.room?.mode ?? 'mixed', phase: w.phase, weapons: w.room?.weapons ?? 'all', goal: w.goal, minutes: w.room?.minutes ?? 0, quick: w.online,
+  }));
+
   const enterWorld = (ws, msg, fail) => {
+    const busiest = (check) => [...worlds.values()].filter((w) => w.online && check(w) && !w.full).sort((a, b) => b.people.length - a.people.length)[0];
+    const open = {
+      quick: () => openWorld(true, null, { mode: 'people', map: 'harbor', max: WORLD_SIZE, bots: 0, open: true }),
+      online: () => openWorld(true, 'harbor'),
+      create: () => (msg.room ? openWorld(false, null, msg.room) : openWorld(false, msg.map)),
+    };
     let world;
-    if (msg.how === 'online') {
-      world = [...worlds.values()].filter((w) => w.online && !w.full).sort((a, b) => b.people.length - a.people.length)[0];
-    } else if (msg.how === 'join') {
+    if (msg.how === 'join') {
       world = worlds.get(String(msg.code ?? '').toUpperCase());
       if (!world) return fail('No world has that code. Check the four letters.');
       if (world.full) return fail('That world is full. Try again in a moment.');
-    } else if (msg.how !== 'create') return undefined;
+    } else if (!Object.hasOwn(open, String(msg.how))) return undefined;
+    else if (msg.how !== 'create') world = busiest((w) => !!w.room === (msg.how === 'quick'));
     if (!world && worlds.size >= 150) return fail('The server is full. Try again soon.');
-    world ??= openWorld(msg.how === 'online', msg.how === 'online' ? 'harbor' : msg.map);
-    return seat(ws, world, world.add({ ws, name: cleanName(msg.name), loadout: msg.loadout, finish: msg.finish, outfit: msg.outfit, purse: ws.purse, owned: bank.owned(ws.purse) }));
+    world ??= open[msg.how]();
+    return seat(ws, world, world.add({ ws, name: cleanName(msg.name), loadout: msg.loadout, finish: msg.finish, outfit: msg.outfit, purse: ws.purse, owned: bank.owned(ws.purse), level: levelOf(ws.xp ?? 0) }));
   };
 
   const enter = (ws, msg) => {
@@ -266,6 +280,7 @@ export async function startServer(port = 3000, options = {}) {
       const code = String(msg.code ?? '').toUpperCase();
       return ws.send(JSON.stringify({ t: 'kind', kind: worlds.has(code) ? 'world' : rooms.has(code) ? 'duel' : null }));
     }
+    if (msg.t === 'rooms') return ws.send(JSON.stringify({ t: 'rooms', list: listRooms() }));
     if (msg.t === 'world') return enterWorld(ws, msg, fail);
     if (msg.t === 'resume' && worlds.has(msg.code)) {
       const world = worlds.get(msg.code);
@@ -331,6 +346,7 @@ export async function startServer(port = 3000, options = {}) {
 
   const handle = (ws, msg) => {
     if (ws.member) {
+      if (msg.t === 'look') return ws.world.restyle(ws.member, msg, bank.owned(ws.purse));
       if (msg.t !== 'leave') return ws.world.handle(ws.member, msg);
       const { world, member } = ws;
       seat(ws, null, null);
@@ -398,6 +414,7 @@ export async function startServer(port = 3000, options = {}) {
         return undefined;
       }
       if (!msg || typeof msg !== 'object') return undefined;
+      if (msg.t === 'ping') return ws.send(JSON.stringify({ t: 'pong', at: Number(msg.at) || 0 }));
       if (ws.waiting) {
         if (ws.waiting.length < 40) ws.waiting.push(msg);
         return undefined;
@@ -408,7 +425,7 @@ export async function startServer(port = 3000, options = {}) {
       }
       ws.asked = true;
       ws.waiting = [msg];
-      bank.open(msg.wallet).then((wallet) => { ws.purse = wallet?.id ?? null; }).catch((error) => console.error('Wallet did not open:', error.message)).finally(() => {
+      bank.open(msg.wallet).then((wallet) => { ws.purse = wallet?.id ?? null; ws.xp = wallet?.xp ?? 0; }).catch((error) => console.error('Wallet did not open:', error.message)).finally(() => {
         const { waiting } = ws;
         ws.waiting = null;
         if (ws.readyState === 1) waiting.forEach((m) => handle(ws, m));

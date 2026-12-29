@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import {
-  WEAPONS, FINISHES, MAX_HP, SHIELD_HP, OVER_MS, CHILL_MS, CHILL_SLOW, damageFor, fullAmmo, cleanLoadout, cleanFinish, cleanOutfit, OUTFITS, EARN,
+  WEAPONS, FINISHES, MAX_HP, SHIELD_HP, OVER_MS, CHILL_MS, CHILL_SLOW, damageFor, fullAmmo, cleanLoadout, cleanFinish, cleanOutfit, OUTFITS, EARN, XP, cleanRoom, roomLoadout, kindOf,
 } from './public/js/rules.js';
 import {
   MAPS, EYE, SPEED, LANE_BOOST, JUMP, WORLD_GOAL, WORLD_SIZE, cleanMap, settle, glide, groundAt, padAt, laneAt, castShot, canSee, aimFrom, openPath,
@@ -14,27 +14,120 @@ const FIRST = ['Lime', 'Coral', 'Turbo', 'Cosmic', 'Pixel', 'Neon', 'Solar', 'Sw
 const LAST = ['Fox', 'Otter', 'Comet', 'Falcon', 'Gecko', 'Panda', 'Tiger', 'Raven', 'Koala', 'Shark', 'Moose', 'Lynx'];
 const BOT_GUNS = ['pulse', 'carbine', 'trident', 'sidearm', 'scout', 'wrangler', 'quacker', 'bubbler', 'disco', 'kraken', 'inferno'];
 
+const START_MS = 5000;
+const INTRO_MS = 5000;
+const GATHER_MS = 12000;
+const SKILL = { easy: { wobble: 1.7, slow: 1.5, react: 1.7, pace: 0.85 }, normal: { wobble: 1, slow: 1, react: 1, pace: 1 }, hard: { wobble: 0.5, slow: 0.72, react: 0.5, pace: 1.12 } };
+const freshStats = () => ({ shots: 0, hits: 0, heads: 0, outs: 0, damage: 0, streak: 0, best: 0, bombs: 0 });
+
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
 const round = (v, n = 100) => Math.round(v * n) / n;
 const turn = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
 
 export class World {
-  constructor(code, { online = false, bots = true, map = 'arena', respawnMs = 3000, restMs = 9000, goal = WORLD_GOAL, reward = () => {}, onEmpty = () => {} } = {}) {
-    Object.assign(this, { code, online, bots, respawnMs, restMs, goal, reward, onEmpty });
+  constructor(code, { online = false, bots = true, map = 'arena', respawnMs = 3000, restMs = 9000, goal = WORLD_GOAL, room = null, introMs = INTRO_MS, startMs = START_MS, gatherMs = GATHER_MS, reward = () => {}, onEmpty = () => {} } = {}) {
+    Object.assign(this, { code, online, bots, respawnMs, restMs, goal, reward, onEmpty, introMs, startMs, gatherMs });
+    this.room = null;
+    this.host = null;
+    this.skill = SKILL.normal;
     this.members = [];
     this.nextId = 1;
     this.bombs = [];
     this.nextBomb = 1;
     this.phase = 'live';
-    this.setMap(cleanMap(map));
+    if (room) {
+      this.phase = 'lobby';
+      this.setRoom(room);
+    } else this.setMap(cleanMap(map));
     this.last = Date.now();
     this.timer = setInterval(() => this.tick(), TICK_MS);
+  }
+
+  setRoom(raw) {
+    this.room = cleanRoom(raw, Object.keys(MAPS));
+    if (this.room.open || !this.room.name) this.room.name = this.title ??= `${pick(FIRST)} ${pick(LAST)}`;
+    this.goal = this.room.goal;
+    this.respawnMs = this.room.respawn * 1000;
+    this.skill = SKILL[this.room.level];
+    this.members.forEach((m) => { if (!m.bot) m.name = this.room.open || this.online ? m.alias ??= this.callsign() : m.typed; });
+    this.setMap(this.room.map);
+  }
+
+  get least() {
+    return this.room?.mode === 'people' ? 2 : 1;
+  }
+
+  get canStart() {
+    const people = this.people.filter((m) => m.ws).length;
+    return people >= this.least && people + this.room.bots >= 2;
+  }
+
+  tellLobby() {
+    const list = this.members.filter((m) => !m.bot).map((m) => ({ id: m.id, name: m.name, outfit: m.outfit, finish: m.finish, gun: m.owned[0], ready: !!m.ready, here: !!m.ws, level: m.level }));
+    this.members.forEach((m) => this.send(m, {
+      t: 'lobby', code: this.code, you: m.id, host: this.host, quick: this.online, room: this.room, least: this.least, can: this.canStart, startsIn: this.startAt ? Math.max(0, this.startAt - Date.now()) : null, list,
+    }));
+  }
+
+  /* Everyone who is not playing sits in the lobby. Nothing in the world moves until a match starts. */
+  toLobby() {
+    clearTimeout(this.restTimer);
+    this.cancelStart();
+    this.phase = 'lobby';
+    this.bombs = [];
+    this.members = this.members.filter((m) => !m.bot);
+    this.members.forEach((m) => { m.ready = false; });
+    this.gather();
+    this.tellLobby();
+  }
+
+  cancelStart() {
+    clearTimeout(this.startTimer);
+    this.startAt = 0;
+  }
+
+  /* Quick matches start by themselves a little after enough people have arrived. */
+  gather() {
+    if (this.phase !== 'lobby') return;
+    if (this.startAt && !this.canStart) this.cancelStart();
+    if (!this.online || !this.canStart) return;
+    const wait = this.full ? this.startMs : this.gatherMs;
+    if (!this.startAt || this.startAt - Date.now() > wait) this.countdown(wait);
+  }
+
+  countdown(ms) {
+    this.cancelStart();
+    this.startAt = Date.now() + ms;
+    this.startTimer = setTimeout(() => {
+      this.startAt = 0;
+      if (this.canStart) this.begin();
+      else this.tellLobby();
+    }, ms);
+  }
+
+  begin() {
+    clearTimeout(this.restTimer);
+    this.cancelStart();
+    this.members.filter((m) => !m.ws && !m.bot).forEach((m) => { clearTimeout(m.grace); });
+    this.members = this.members.filter((m) => m.ws || m.bot);
+    this.setMap(this.room.map);
+    this.phase = 'intro';
+    this.balance();
+    this.members.forEach((m) => {
+      Object.assign(m, { tags: 0, charge: 0, ready: false, stats: freshStats() });
+      if (!m.bot) m.loadout = roomLoadout(m.owned, this.room.weapons);
+      this.spawn(m);
+    });
+    this.liveAt = Date.now() + this.introMs;
+    this.endAt = this.room.minutes ? this.liveAt + this.room.minutes * 60000 : 0;
+    this.members.forEach((m) => { if (m.ws) this.greet(m); });
+    this.roster();
   }
 
   setMap(id) {
     this.map = MAPS[id];
     this.bombs = [];
-    this.pickups = this.map.pickups.map((p, n) => ({ ...p, id: n, backAt: 0 }));
+    this.pickups = this.map.pickups.map((p, n) => ({ ...p, id: n, backAt: this.room && !this.room.powerups ? Infinity : 0 }));
     this.cells = this.map.cells.map((c, n) => ({ ...c, id: n, backAt: 0, fuseAt: 0 }));
   }
 
@@ -43,7 +136,7 @@ export class World {
   }
 
   get full() {
-    return this.people.length >= WORLD_SIZE;
+    return this.people.length >= (this.room?.max ?? WORLD_SIZE);
   }
 
   callsign() {
@@ -54,15 +147,25 @@ export class World {
     return `Player ${this.nextId}`;
   }
 
-  add({ ws = null, name, loadout, finish, outfit, purse = null, owned = [], bot = false }) {
+  add({ ws = null, name, loadout, finish, outfit, purse = null, owned = [], level = 1, bot = false }) {
+    const arms = bot ? [pick(this.room && this.room.weapons !== 'all' ? Object.keys(WEAPONS).filter((id) => kindOf(id) === this.room.weapons && WEAPONS[id].range < 1) : BOT_GUNS)] : cleanLoadout(loadout, owned);
+    const hidden = this.online || this.room?.open;
     const member = {
-      id: this.nextId, ws, bot, token: bot ? null : randomBytes(16).toString('hex'), name: this.online || bot ? this.callsign() : name,
-      loadout: bot ? [pick(BOT_GUNS)] : cleanLoadout(loadout, owned), finish: bot ? pick(Object.keys(FINISHES)) : cleanFinish(finish, owned),
+      id: this.nextId, ws, bot, token: bot ? null : randomBytes(16).toString('hex'), name: hidden || bot ? this.callsign() : name, typed: name, level,
+      owned: arms, loadout: bot || !this.room ? arms : roomLoadout(arms, this.room.weapons), stats: freshStats(), finish: bot ? pick(Object.keys(FINISHES)) : cleanFinish(finish, owned),
       outfit: bot ? pick(Object.keys(OUTFITS)) : cleanOutfit(outfit, owned), purse,
       tags: 0, charge: 0, seq: 0, x: 0, z: 0, y: 0, vy: 0, yaw: 0, pitch: 0, past: [],
     };
     this.nextId += 1;
+    if (hidden && !bot) member.alias = member.name;
     this.members.push(member);
+    if (!bot) this.host ??= member.id;
+    if (this.phase === 'lobby') {
+      this.send(member, { t: 'joined', kind: 'world', code: this.code, token: member.token });
+      this.gather();
+      this.tellLobby();
+      return member;
+    }
     this.spawn(member);
     if (ws) this.greet(member);
     if (!bot) this.balance();
@@ -72,7 +175,9 @@ export class World {
 
   greet(member) {
     this.send(member, { t: 'joined', kind: 'world', code: this.code, token: member.token });
-    this.send(member, { t: 'world', you: member.id, code: this.code, online: this.online, goal: this.goal, phase: this.phase, map: this.map.id, now: Date.now() });
+    this.send(member, { t: 'world', you: member.id, code: this.code, online: this.online, goal: this.goal, phase: this.phase, map: this.map.id, now: Date.now(), room: this.room, host: this.host, loadout: member.loadout,
+      liveIn: this.phase === 'intro' ? this.liveAt - Date.now() : 0, endsIn: this.endAt ? this.endAt - Date.now() : null,
+    });
     this.send(member, { t: 'place', x: member.x, z: member.z, h: member.y, yaw: member.yaw, seq: member.seq });
     this.send(member, { t: 'pickups', off: this.pickups.filter((p) => p.backAt).map((p) => p.id), cells: this.cells.filter((c) => c.backAt).map((c) => c.id) });
   }
@@ -81,14 +186,25 @@ export class World {
     clearTimeout(member.grace);
     const old = member.ws;
     member.ws = ws;
+    if (this.phase === 'lobby') {
+      this.send(member, { t: 'joined', kind: 'world', code: this.code, token: member.token });
+      this.gather();
+      this.tellLobby();
+      return old;
+    }
     this.greet(member);
     this.roster();
+    if (this.phase === 'over') this.send(member, this.result);
     return old;
   }
 
   drop(member) {
     member.ws = null;
     member.grace = setTimeout(() => this.remove(member), 15000);
+    if (this.phase === 'lobby') {
+      this.gather();
+      this.tellLobby();
+    }
   }
 
   remove(member) {
@@ -99,6 +215,16 @@ export class World {
       this.onEmpty(this);
       return;
     }
+    if (this.host === member.id) this.host = this.people.find((m) => m.ws)?.id ?? this.people[0].id;
+    if (this.room && this.phase !== 'lobby' && this.people.length < this.least) {
+      this.toLobby();
+      return;
+    }
+    if (this.phase === 'lobby') {
+      this.gather();
+      this.tellLobby();
+      return;
+    }
     if (!member.bot) this.balance();
     this.roster();
   }
@@ -106,13 +232,14 @@ export class World {
   close() {
     clearInterval(this.timer);
     clearTimeout(this.restTimer);
+    clearTimeout(this.startTimer);
     this.members.forEach((m) => clearTimeout(m.grace));
   }
 
   balance() {
-    if (!this.bots) return;
+    if (!this.bots && !this.room) return;
     const people = this.people.length;
-    const wanted = this.online ? Math.max(0, this.map.crowd - people) : people < 2 ? this.map.crowd - 2 : 0;
+    const wanted = this.room ? (this.room.mode === 'people' ? 0 : Math.max(0, Math.min(this.room.bots, this.room.max - people))) : this.online ? Math.max(0, this.map.crowd - people) : people < 2 ? this.map.crowd - 2 : 0;
     const bots = this.members.filter((m) => m.bot);
     for (let i = bots.length; i < wanted; i += 1) this.add({ bot: true });
     bots.slice(wanted).forEach((b) => { this.members = this.members.filter((m) => m !== b); });
@@ -128,7 +255,7 @@ export class World {
   }
 
   roster() {
-    this.tell({ t: 'roster', list: this.members.map((m) => ({ id: m.id, name: m.name, finish: m.finish, outfit: m.outfit, bot: m.bot, tags: m.tags })) });
+    this.tell({ t: 'roster', list: this.members.map((m) => ({ id: m.id, name: m.name, finish: m.finish, outfit: m.outfit, bot: m.bot, tags: m.tags, level: m.bot ? 0 : m.level })) });
   }
 
   spawn(member) {
@@ -142,7 +269,51 @@ export class World {
     this.send(member, { t: 'place', x, z, h: 0, yaw: member.yaw, seq: member.seq, fresh: true });
   }
 
+  restyle(member, { loadout, finish, outfit }, owned) {
+    if (this.phase !== 'lobby') return;
+    Object.assign(member, { owned: cleanLoadout(loadout, owned), finish: cleanFinish(finish, owned), outfit: cleanOutfit(outfit, owned) });
+    this.tellLobby();
+  }
+
+  /* Things players do outside of a match. Only the host can change the room or start it. */
+  inLobby(member, msg) {
+    const leads = member.id === this.host && !this.online;
+    if (msg.t === 'set' && leads && this.phase === 'lobby') {
+      const asked = cleanRoom({ ...this.room, ...(msg.room && typeof msg.room === 'object' ? msg.room : {}) }, Object.keys(MAPS));
+      if (asked.max < this.people.length) asked.max = this.room.max;
+      this.setRoom(asked);
+      this.cancelStart();
+      this.tellLobby();
+    } else if (msg.t === 'start' && leads && this.phase === 'lobby' && this.canStart && !this.startAt) {
+      this.countdown(this.startMs);
+      this.tellLobby();
+    } else if (msg.t === 'stop' && leads && this.phase === 'lobby' && this.startAt) {
+      this.cancelStart();
+      this.tellLobby();
+    } else if (msg.t === 'ready' && ['lobby', 'over'].includes(this.phase)) {
+      member.ready = !!msg.on;
+      if (this.phase === 'lobby') this.tellLobby();
+      else {
+        const here = this.people.filter((m) => m.ws);
+        this.tell({ t: 'rematch', ready: here.filter((m) => m.ready).length, of: here.length });
+        if (here.every((m) => m.ready) && this.canStart) this.begin();
+      }
+    } else if (msg.t === 'lobby' && this.phase === 'over' && leads) this.toLobby();
+    else if (msg.t === 'kick' && leads && !this.online && msg.id !== member.id) {
+      const out = this.people.find((m) => m.id === msg.id);
+      if (!out) return;
+      this.send(out, { t: 'error', error: 'The host removed you from this room.' });
+      const { ws } = out;
+      out.ws = null;
+      if (ws) ws.member = null;
+      ws?.close();
+      this.remove(out);
+    }
+  }
+
   handle(member, msg) {
+    if (this.room && ['set', 'start', 'stop', 'ready', 'lobby', 'kick'].includes(msg.t)) return this.inLobby(member, msg);
+    if (this.phase === 'lobby' || this.phase === 'intro') return undefined;
     if (msg.t === 'move') return this.move(member, msg);
     if (this.phase !== 'live' || member.deadUntil) return undefined;
     if (msg.t === 'fire') return this.fire(member, msg);
@@ -150,6 +321,8 @@ export class World {
     if (msg.t === 'reload' && member.loadout.includes(msg.w)) {
       member.ammo[msg.w] = WEAPONS[msg.w].mag;
       member.readyAt[msg.w] = Date.now() + WEAPONS[msg.w].reload;
+      member.gun = msg.w;
+      this.tell({ t: 'reload', by: member.id, w: msg.w });
     } else if (msg.t === 'shield' && !member.shieldUsed) {
       member.shieldUsed = true;
       member.shield = SHIELD_HP;
@@ -225,6 +398,7 @@ export class World {
     if (now < shooter.nextFire - JITTER_MS || now < (shooter.readyAt[id] ?? 0) - JITTER_MS || shooter.ammo[id] <= 0) return;
     shooter.nextFire = Math.max(now, shooter.nextFire) + weapon.interval * (now < shooter.chillUntil ? CHILL_SLOW : 1);
     shooter.ammo[id] -= 1;
+    shooter.stats.shots += 1;
     shooter.safeUntil = 0;
     shooter.gun = id;
     const from = [shooter.x, shooter.y + EYE, shooter.z];
@@ -243,6 +417,8 @@ export class World {
     const weapon = WEAPONS[id];
     const now = Date.now();
     const damage = damageFor(id, zone, near, now < shooter.overUntil);
+    if (damage) shooter.stats.hits += 1;
+    if (zone === 'head') shooter.stats.heads += 1;
     const taken = this.wound(shooter, target, damage, { id, zone, pierce: weapon.pierce, chill: !!weapon.chill });
     if (weapon.leech) shooter.hp = Math.min(MAX_HP, shooter.hp + Math.round(taken * weapon.leech));
     if (weapon.chill) target.chillUntil = now + CHILL_MS;
@@ -255,6 +431,7 @@ export class World {
     const taken = Math.min(target.hp, damage - absorbed);
     target.hp -= taken;
     const self = shooter === target;
+    if (!self) shooter.stats.damage += absorbed + taken;
     if (!self && now >= shooter.overUntil) shooter.charge = Math.min(100, shooter.charge + damage * 0.5);
     if (!self && now >= target.overUntil) target.charge = Math.min(100, target.charge + damage * 0.25);
     if (!self) this.send(shooter, { t: 'dealt', to: target.id, damage, zone, absorbed });
@@ -262,11 +439,16 @@ export class World {
     if (target.bot && !self && Math.random() < 0.6) target.target = shooter.id;
     if (target.hp > 0) return taken;
     target.deadUntil = now + this.respawnMs;
+    target.stats.outs += 1;
+    target.stats.streak = 0;
     if (!self) {
       shooter.tags += 1;
-      this.reward(shooter, target.bot ? EARN.botTag : EARN.tag, null);
+      shooter.stats.streak += 1;
+      shooter.stats.best = Math.max(shooter.stats.best, shooter.stats.streak);
+      if (id === 'bomb') shooter.stats.bombs += 1;
+      this.reward(shooter, target.bot ? EARN.botTag : EARN.tag, null, target.bot ? XP.botTag : XP.tag);
     }
-    this.tell({ t: 'tagged', by: shooter.id, who: target.id, w: id });
+    this.tell({ t: 'tagged', by: shooter.id, who: target.id, w: id, row: self ? 0 : shooter.stats.streak, back: this.respawnMs });
     this.roster();
     if (shooter.tags >= this.goal && this.phase === 'live') this.finish(shooter);
     return taken;
@@ -274,7 +456,7 @@ export class World {
 
   toss(member, { y, p }) {
     const now = Date.now();
-    if (!Number.isFinite(y) || !Number.isFinite(p) || member.bombs < 1 || now < member.bombAt) return;
+    if (!Number.isFinite(y) || !Number.isFinite(p) || member.bombs < 1 || now < member.bombAt || (this.room && !this.room.bombs)) return;
     member.bombs -= 1;
     member.bombAt = now + BOMB.gap;
     if (!member.refillAt) member.refillAt = now + BOMB.refill;
@@ -343,11 +525,24 @@ export class World {
   finish(winner) {
     this.phase = 'over';
     this.bombs = [];
-    this.tell({ t: 'won', by: winner.id, next: this.restMs });
-    this.people.filter((m) => m === winner || m.tags >= 3).forEach((m) => this.reward(m, m === winner ? EARN.roundWin : EARN.roundPlayed, m === winner ? 'You won the round' : 'Round finished'));
+    this.result = {
+      t: 'won', by: winner?.id ?? null, next: this.restMs, room: !!this.room, quick: this.online,
+      list: [...this.members].sort((a, b) => b.tags - a.tags || a.stats.outs - b.stats.outs).map((m) => ({ id: m.id, name: m.name, bot: m.bot, tags: m.tags, ...m.stats, streak: undefined })),
+    };
+    this.tell(this.result);
+    this.people.filter((m) => m === winner || m.tags >= 3).forEach((m) => this.reward(m, m === winner ? EARN.roundWin : EARN.roundPlayed, m === winner ? 'You won the round' : 'Round finished', m === winner ? XP.win : XP.played));
     this.restTimer = setTimeout(() => {
+      if (this.room) {
+        if (!this.online) this.toLobby();
+        else {
+          const ids = Object.keys(MAPS);
+          this.room.map = ids[(ids.indexOf(this.map.id) + 1) % ids.length];
+          this.toLobby();
+        }
+        return;
+      }
       this.phase = 'live';
-      this.members.forEach((m) => { m.tags = 0; m.charge = 0; });
+      this.members.forEach((m) => { m.tags = 0; m.charge = 0; m.stats = freshStats(); });
       if (this.online) {
         const ids = Object.keys(MAPS);
         this.setMap(ids[(ids.indexOf(this.map.id) + 1) % ids.length]);
@@ -360,18 +555,18 @@ export class World {
       this.members.forEach((m) => this.spawn(m));
       this.tell({ t: 'again' });
       this.roster();
-    }, this.restMs);
+    }, this.room && !this.online ? Math.max(this.restMs, this.restMs * 5) : this.restMs);
   }
 
   think(bot, dt, now) {
-    const { map } = this;
+    const { map, skill } = this;
     const eye = [bot.x, bot.y + EYE, bot.z];
     const sees = (m) => m !== bot && !m.deadUntil && now >= m.safeUntil && Math.hypot(m.x - bot.x, m.z - bot.z) < 22 && canSee(map, eye, [m.x, m.y + 1.2, m.z]);
     if (now > (bot.lookAt ?? 0)) {
       bot.lookAt = now + 350 + Math.random() * 300;
       const seen = this.members.filter(sees).sort((a, b) => Math.hypot(a.x - bot.x, a.z - bot.z) - Math.hypot(b.x - bot.x, b.z - bot.z));
       const next = seen.find((m) => m.id === bot.target) ?? seen[0] ?? null;
-      if (next?.id !== bot.target) bot.shootAt = now + 500 + Math.random() * 500;
+      if (next?.id !== bot.target) bot.shootAt = now + (500 + Math.random() * 500) * skill.react;
       bot.target = next?.id ?? null;
     }
     const reached = bot.goalNode && Math.hypot(bot.goalNode[0] - bot.x, bot.goalNode[1] - bot.z) < 0.7;
@@ -387,7 +582,7 @@ export class World {
     const foe = this.members.find((m) => m.id === bot.target && sees(m));
     const [gx, gz] = [bot.goalNode[0] - bot.x, bot.goalNode[1] - bot.z];
     const far = Math.hypot(gx, gz) || 1;
-    const pace = (foe ? 1.7 : 2.9) * dt;
+    const pace = (foe ? 1.7 : 2.9) * skill.pace * dt;
     glide(map, bot, (gx / far) * pace + bot.px * dt, (gz / far) * pace + bot.pz * dt, dt);
     const fade = Math.exp(-dt * (bot.grounded ? 9 : 1.4));
     bot.px *= fade;
@@ -399,7 +594,7 @@ export class World {
     bot.pitch = 0;
     if (!foe || now < (bot.shootAt ?? 0) || Math.abs(off) > 0.25) return;
     const reach = Math.hypot(foe.x - bot.x, foe.z - bot.z);
-    if (bot.bombs && reach > 6 && reach < 15 && Math.random() < 0.05) {
+    if (bot.bombs && !(this.room && !this.room.bombs) && reach > 6 && reach < 15 && Math.random() < 0.05) {
       this.toss(bot, { y: wanted + (Math.random() - 0.5) * 0.16, p: reach * 0.022 - 0.08 + Math.atan2(foe.y - bot.y, reach) });
       bot.shootAt = now + 700;
       return;
@@ -409,15 +604,29 @@ export class World {
     if (bot.ammo[gun] <= 0) {
       bot.ammo[gun] = weapon.mag;
       bot.readyAt[gun] = now + weapon.reload;
+      this.tell({ t: 'reload', by: bot.id, w: gun });
     }
-    bot.shootAt = now + weapon.interval * (weapon.burst ?? 1.6) + 120 + Math.random() * 480;
+    bot.shootAt = now + (weapon.interval * (weapon.burst ?? 1.6) + 120 + Math.random() * 480) * skill.slow;
     const distance = Math.hypot(foe.x - bot.x, foe.z - bot.z);
-    const wobble = () => (Math.random() + Math.random() - 1) * 0.11;
+    const wobble = () => (Math.random() + Math.random() - 1) * 0.11 * skill.wobble;
     this.fire(bot, { w: gun, y: wanted + wobble(), p: Math.atan2(foe.y + 1.05 - bot.y - EYE, distance) + wobble() * 0.7 });
   }
 
   tick() {
     const now = Date.now();
+    if (this.phase === 'lobby') {
+      this.last = now;
+      return;
+    }
+    if (this.phase === 'intro' && now >= this.liveAt) {
+      this.phase = 'live';
+      this.members.forEach((m) => { m.safeUntil = now + 2000; m.movedAt = now; });
+      this.tell({ t: 'go', endsIn: this.endAt ? this.endAt - now : null });
+    }
+    if (this.phase === 'live' && this.endAt && now >= this.endAt) {
+      const [first, second] = [...this.members].sort((a, b) => b.tags - a.tags);
+      this.finish(first && first.tags > (second?.tags ?? 0) ? first : null);
+    }
     const dt = Math.min(0.2, (now - this.last) / 1000);
     this.last = now;
     for (const m of [...this.members]) {

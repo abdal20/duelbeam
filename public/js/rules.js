@@ -239,3 +239,36 @@ export function cleanLoadout(list, owned = []) {
 
 export const cleanFinish = (id, owned = []) => (owns(owned, 'skin', id) ? id : 'bone');
 export const cleanOutfit = (id, owned = []) => (owns(owned, 'outfit', id) ? id : 'unit');
+
+export const kindOf = (id) => ['classic', 'epic', 'fun'].find((kind) => WEAPONS[id][kind]) ?? 'exotic';
+export const WEAPON_SETS = { all: 'All weapons', classic: 'Classic only', exotic: 'Exotic only', epic: 'Epic only', fun: 'Fun only' };
+export const BOT_LEVELS = { easy: 'Easy', normal: 'Normal', hard: 'Hard' };
+export const ROOM_CHOICES = {
+  max: [2, 3, 4, 6, 8, 10, 12], bots: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], minutes: [3, 5, 10, 15, 0], goal: [5, 10, 15, 25, 40], respawn: [1, 3, 5, 8],
+};
+export const ROOM = { mode: 'mixed', name: '', map: 'harbor', max: 8, bots: 3, level: 'normal', minutes: 10, goal: 15, weapons: 'all', bombs: true, powerups: true, respawn: 3, open: false };
+
+export function cleanRoom(raw, maps) {
+  const give = raw && typeof raw === 'object' ? raw : {};
+  const room = { ...ROOM };
+  for (const [key, list] of Object.entries(ROOM_CHOICES)) if (list.includes(give[key])) room[key] = give[key];
+  for (const key of ['bombs', 'powerups', 'open']) if (typeof give[key] === 'boolean') room[key] = give[key];
+  if (maps.includes(give.map)) room.map = give.map;
+  if (typeof give.weapons === 'string' && Object.hasOwn(WEAPON_SETS, give.weapons)) room.weapons = give.weapons;
+  if (typeof give.level === 'string' && Object.hasOwn(BOT_LEVELS, give.level)) room.level = give.level;
+  if (give.mode === 'people') room.mode = 'people';
+  room.name = String(give.name ?? '').replace(/[^\p{L}\p{N} '!?_-]/gu, '').trim().slice(0, 20);
+  room.bots = room.mode === 'people' ? 0 : Math.min(room.bots, room.max - 1);
+  return room;
+}
+
+/* The loadout someone may use in a room. Rooms with one kind of weapon lend out what is missing. */
+export function roomLoadout(loadout, weapons) {
+  if (weapons === 'all') return loadout;
+  const allowed = Object.keys(WEAPONS).filter((id) => kindOf(id) === weapons);
+  return [...new Set([...loadout.filter((id) => allowed.includes(id)), ...allowed])].slice(0, LOADOUT_SIZE);
+}
+
+export const XP = { tag: 10, botTag: 4, win: 100, played: 40, duelWin: 80, duelPlayed: 40 };
+export const xpFor = (level) => 60 * (level - 1) * level;
+export const levelOf = (xp) => Math.max(1, Math.floor((1 + Math.sqrt(1 + Math.max(0, xp) / 15)) / 2));

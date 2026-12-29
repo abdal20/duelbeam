@@ -275,6 +275,31 @@ const SOUNDS = {
   hurt: () => { tone('sine', 190, 55, 0.25, 0.8); burst(700, 0.15, 0.5); },
   miss: () => burst(5200, 0.12, 0.15),
   empty: () => burst(2500, 0.03, 0.3),
+  'mag-out': () => { burst(2300, 0.04, 0.45); burst(900, 0.07, 0.35, 0.03); },
+  'mag-in': () => { burst(1300, 0.05, 0.6); burst(3100, 0.03, 0.45, 0.035); tone('triangle', 260, 140, 0.06, 0.3); },
+  rack: () => { burst(2700, 0.05, 0.5); burst(1500, 0.06, 0.6, 0.09); tone('triangle', 420, 240, 0.05, 0.18, 0.09); },
+  latch: () => { burst(3400, 0.03, 0.4); tone('triangle', 900, 620, 0.04, 0.15); },
+  'shells-drop': () => [0.12, 0.17, 0.23, 0.31, 0.36, 0.46].forEach((d) => tone('triangle', 2300 + Math.random() * 1200, 2100, 0.07, 0.09, d)),
+  'shell-in': () => { burst(1700, 0.045, 0.5); burst(700, 0.05, 0.4, 0.03); },
+  slap: () => { burst(800, 0.06, 0.8); burst(2400, 0.03, 0.3); },
+  'cell-out': () => { burst(5200, 0.16, 0.35); tone('sine', 900, 240, 0.18, 0.25); burst(1900, 0.04, 0.4); },
+  'cell-in': () => { burst(1500, 0.05, 0.55); tone('sine', 180, 420, 0.12, 0.3); },
+  'power-up': () => { tone('sine', 300, 1250, 0.32, 0.26); tone('triangle', 600, 2500, 0.3, 0.07, 0.04); },
+  vent: () => { burst(6400, 0.4, 0.4); burst(3000, 0.25, 0.25, 0.05); },
+  crank: () => { burst(2100, 0.035, 0.4); tone('triangle', 520, 700, 0.07, 0.16); burst(2600, 0.03, 0.3, 0.07); },
+  cork: () => { tone('sine', 420, 1300, 0.06, 0.5); burst(1200, 0.04, 0.4); },
+  gulp: () => { tone('sine', 330, 130, 0.11, 0.6); tone('sine', 260, 110, 0.12, 0.5, 0.14); },
+  chime: () => [1568, 2349, 3136].forEach((f, i) => tone('sine', f, f, 0.35, 0.13, i * 0.05)),
+  draw: () => { for (let i = 0; i < 6; i += 1) burst(1100 + i * 160, 0.025, 0.25, i * 0.035); },
+  squeak: () => { tone('sine', 900, 1700, 0.08, 0.3); tone('sine', 1600, 1000, 0.07, 0.2, 0.08); },
+  quack: () => { tone('sawtooth', 520, 300, 0.12, 0.3); burst(1300, 0.09, 0.3); },
+  peel: () => burst(3600, 0.1, 0.4),
+  cloth: () => { burst(700, 0.16, 0.22); burst(1500, 0.1, 0.12, 0.06); },
+  tap: () => { burst(3200, 0.018, 0.28); tone('triangle', 1250, 980, 0.035, 0.12); },
+  joined: () => { tone('triangle', 660, 660, 0.08, 0.25); tone('triangle', 990, 990, 0.14, 0.25, 0.08); },
+  medal: () => [784, 1175, 1568].forEach((f, i) => tone('triangle', f, f, 0.14, 0.28, i * 0.05)),
+  level: () => [523, 784, 1047, 1568].forEach((f, i) => tone('square', f, f, 0.2, 0.16, i * 0.08)),
+  low: () => tone('sine', 95, 60, 0.13, 0.5),
   reload: () => { burst(1800, 0.05, 0.4); burst(2600, 0.06, 0.5, 0.18); },
   loaded: () => tone('square', 500, 900, 0.07, 0.15),
   swap: () => burst(2200, 0.05, 0.35),
@@ -302,6 +327,7 @@ export function play(name, loud = 1, at = null) {
   level = vary = 1;
 }
 export function buzz(ms) {
+  if (!settings.haptics) return;
   if (native) window.Capacitor.nativePromise?.('Haptics', 'impact', { style: ms > 60 ? 'HEAVY' : ms > 20 ? 'MEDIUM' : 'LIGHT' })?.catch?.(() => {});
   else navigator.vibrate?.(ms);
 }

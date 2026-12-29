@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#1b1424">
-<meta name="description" content="Phone laser tag for two. Point your camera, tag your friend.">
+<meta name="theme-color" content="#0b0e11">
+<meta name="description" content="Futuristic laser tag. Play online in 3D worlds, or duel a friend in the same room through your camera.">
 <title>Beam Duel</title>
 <link rel="icon" href="/icon.svg">
 <link rel="stylesheet" href="/style.css">
@@ -21,49 +21,88 @@
 <div id="blind"></div>
 
 <section id="home" class="screen">
-  <button id="purse" type="button" aria-label="Coins and shop"><i class="coin"></i><span>Shop</span></button>
-  <header>
+  <header class="topbar">
     <h1><span>Beam</span><span>Duel</span></h1>
-    <p>Your phone is the blaster.<br>Your friend is the target.</p>
+    <button id="purse" type="button" aria-label="Coins and shop"><i class="coin"></i><span>Shop</span></button>
+    <button id="settingsOpen" class="square" type="button" data-icon="gear" aria-label="Settings"></button>
   </header>
-  <form id="homeForm" autocomplete="off">
+  <div class="card id-card">
+    <span id="rank" class="rank">1</span>
+    <div>
+      <input id="name" aria-label="Your name" placeholder="Your name" maxlength="14" enterkeyhint="done" autocomplete="off" spellcheck="false">
+      <div class="xp"><i id="xpBar"></i></div>
+      <small id="xpText"></small>
+    </div>
+  </div>
+  <nav class="menu">
     <p class="note" id="homeNote" role="status"></p>
-    <input id="name" aria-label="Your name" placeholder="Your name" maxlength="14" enterkeyhint="done">
-    <div class="pair">
-      <button class="primary" id="create" type="button">Duel<small>Same room, with camera</small></button>
-      <button class="primary sky" id="worldOpen" type="button">World<small>Play from anywhere</small></button>
+    <button class="go" id="playOpen" type="button" data-icon="play"><b>Play</b><small>Online, bots or private room</small></button>
+    <div class="tiles">
+      <button id="create" type="button" data-icon="duel"><b>AR duel</b><small>One friend, same room</small></button>
+      <button id="solo" type="button" data-icon="drone"><b>Training</b><small>Drones around you</small></button>
+      <button id="armoryOpen" type="button" data-icon="armory"><b>Armory</b><small>Weapons and skins</small></button>
+      <button id="lookOpen" type="button" data-icon="person"><b>Character</b><small>Change your look</small></button>
     </div>
-    <div class="join">
-      <input id="code" aria-label="Game code" placeholder="Code from a friend" maxlength="4" autocapitalize="characters" spellcheck="false">
-      <button id="join" type="submit">Join</button>
-    </div>
-    <div class="row">
-      <button id="solo" type="button">Fight drones</button>
-      <button id="armoryOpen" type="button">Armory</button>
-    </div>
-    <p class="safety">Stand still and only aim at people who agreed to play. <button type="button" id="rulesOpen">Safety rules</button> <button type="button" id="settingsOpen">Settings</button> <a href="/privacy.html">Privacy</a></p>
-  </form>
+    <p class="fine links"><button type="button" id="rulesOpen">Safety</button><a href="/privacy.html">Privacy</a><a href="/licenses.txt">Credits</a></p>
+  </nav>
 </section>
 
 <section id="worlds" class="screen">
-  <div class="sheet">
-    <h2>World</h2>
-    <p>Run, jump, throw bombs and tag other players in a 3D world. No camera needed. First to 15 tags wins.</p>
-    <button class="primary sky" id="worldOnline" type="button">Play online</button>
-    <button id="worldPrivate" type="button">Make a private world with a code</button>
-    <div id="maps" role="group" aria-label="Map for a private world"><button type="button" data-map="harbor">Neon Harbor<small>Big, with jump pads and gates</small></button><button type="button" data-map="arena">Sunset Arena<small>Small and quick</small></button></div>
-    <p class="note">Online, everyone gets a made-up name, and there is no chat. Bots join when it’s quiet.</p>
-    <button id="worldBack" type="button">Back</button>
+  <header class="bar-top"><button class="square" id="worldBack" type="button" data-icon="back" aria-label="Back"></button><h2>Play</h2></header>
+  <div class="tabs" id="playTabs" role="tablist"><button type="button" role="tab" data-tab="online" data-icon="globe">Online</button><button type="button" role="tab" data-tab="private" data-icon="lock">Create room</button><button type="button" role="tab" data-tab="code" data-icon="copy">Join</button></div>
+  <p class="note" id="playNote" role="status"></p>
+  <div class="page" data-page="online">
+    <button class="go" id="quickMatch" type="button" data-icon="boost"><b>Quick match</b><small>Joins the busiest game right now</small></button>
+    <div class="choice">
+      <button id="worldPeople" type="button" data-icon="people"><b>Real players only</b><small>Never any bots. You wait until someone joins.</small></button>
+      <button id="worldOnline" type="button" data-icon="robot"><b>Real players and bots</b><small>Starts right away. Bots fill the empty places.</small></button>
+    </div>
+    <div class="line"><h3>Open rooms</h3><button class="square small" id="roomsRefresh" type="button" data-icon="reload" aria-label="Refresh the list"></button></div>
+    <ul id="roomList" class="rooms"></ul>
+    <p class="fine">Online, everyone gets a made-up name, and there is no chat.</p>
+  </div>
+  <div class="page" data-page="private">
+    <div id="mapCards" class="maps" role="group" aria-label="Map"></div>
+    <div id="roomForm" class="rules-form"></div>
+    <button class="go" id="roomCreate" type="button" data-icon="check"><b>Create room</b><small>Then invite friends or start with bots</small></button>
+  </div>
+  <div class="page" data-page="code">
+    <form id="joinForm" class="code-form" autocomplete="off">
+      <label for="code">Type the four letters your friend sees</label>
+      <input id="code" aria-label="Game code" maxlength="4" autocapitalize="characters" spellcheck="false" enterkeyhint="go">
+      <button class="go" id="join" type="submit" data-icon="next"><b>Join</b><small>Works for rooms and AR duels</small></button>
+    </form>
   </div>
 </section>
 
+<section id="room" class="screen">
+  <header class="bar-top"><button class="square leave" type="button" data-icon="back" aria-label="Leave the room"></button><h2 id="roomTitle">Room</h2><button class="square" id="roomLook" type="button" data-icon="person" aria-label="Change your character and weapons"></button></header>
+  <div class="split">
+    <div>
+      <div class="card invite" id="roomInvite"><div><small>Room code</small><strong id="roomCode2"></strong><button id="roomShare" type="button" data-icon="share">Invite</button></div><canvas id="roomQr" role="img" aria-label="QR code to join this room"></canvas></div>
+      <div class="line"><h3>Players</h3><span id="roomCount"></span></div>
+      <ul id="roomPlayers" class="players"></ul>
+      <p id="roomBots" class="bots" data-icon="robot"><span></span></p>
+    </div>
+    <div>
+      <div class="card map-now" id="roomMap"><b></b><small></small></div>
+      <div id="roomRules" class="rules-form"></div>
+    </div>
+  </div>
+  <footer class="foot"><p class="note" id="roomNote" role="status"></p><button class="go" id="roomStart" type="button" data-icon="play"><b>Start match</b><small></small></button></footer>
+</section>
+
+<section id="loading" class="screen" aria-live="polite">
+  <div class="shot"></div>
+  <div class="foot"><small>Loading</small><h2></h2><p class="about"></p><div class="steps"><i></i></div><p class="note"></p><p class="tip"></p></div>
+</section>
+
 <section id="shop" class="screen">
-  <div class="sheet">
-    <div class="top"><h2>Shop</h2><span id="balance" class="balance"><i class="coin"></i><b></b></span></div>
+  <header class="bar-top"><button class="square" id="shopClose" type="button" data-icon="back" aria-label="Back"></button><h2>Shop</h2><span id="balance" class="balance"><i class="coin"></i><b></b></span></header>
+  <div class="scroll">
     <p class="note" id="shopNote" role="status"></p>
-    <button class="primary" id="bonus" type="button"></button>
-    <p class="note" id="streak"></p>
-    <div id="buying" hidden>
+    <div class="card"><div class="line"><h3>Daily bonus</h3><span id="streak" class="fine"></span></div><div id="week" class="week"></div><button class="go" id="bonus" type="button" data-icon="star"><b></b></button></div>
+    <div class="card" id="buying" hidden>
       <h3>Buy coins</h3>
       <label class="tick"><input type="checkbox" id="adult">I’m 18 or older, or my parent said yes to this purchase.</label>
       <div id="packs"></div>
@@ -71,34 +110,29 @@
       <p class="fine">You pay once, by card, on Stripe’s page. Coins only work in Beam Duel and can’t be turned back into money. <a href="/privacy.html#coins">Refunds and privacy</a></p>
     </div>
     <p class="fine" id="notSelling" hidden>Coins aren’t for sale here yet. You can win them all by playing.</p>
-    <p class="fine">Win coins in the World and in duels: 5 for tagging a player, 2 for a bot, 40 for winning a round, 30 for winning a duel. Up to 400 a day.</p>
+    <p class="fine">Win coins in the World and in duels: 5 for tagging a player, 2 for a bot, 40 for winning a round, 30 for winning a duel. Up to 400 a day. Things you buy change how you play and look, not how strong you are.</p>
     <p class="note bad" id="savedNote" hidden>Test server: coins and items may disappear when it restarts.</p>
+    <button id="shopArmory" type="button" data-icon="armory">Spend coins in the armory</button>
     <details>
       <summary>Move your coins to another phone</summary>
       <p class="fine">This code is your wallet. Anyone who has it can spend your coins, so don’t share it.</p>
       <div class="join"><output id="walletCode"></output><button id="copyCode" type="button">Copy</button></div>
       <form id="useCode" class="join" autocomplete="off"><input id="oldCode" aria-label="Wallet code" placeholder="Code from your old phone" maxlength="30" autocapitalize="characters" spellcheck="false"><button type="submit">Use</button></form>
     </details>
-    <div class="row"><button id="shopArmory" type="button">Armory</button><button id="shopClose" type="button">Back</button></div>
   </div>
 </section>
 
 <section id="armory" class="screen">
-  <div class="top">
-    <h2 id="gunName"></h2>
-    <span id="armoryCoins" class="balance" hidden><i class="coin"></i><b></b></span>
-    <button id="armoryClose" type="button">Done</button>
-  </div>
+  <header class="bar-top"><button class="square" id="armoryClose" type="button" data-icon="back" aria-label="Back"></button><div id="tabs" class="tabs" role="tablist"><button type="button" role="tab" data-tab="weapons" data-icon="armory">Weapons</button><button type="button" role="tab" data-tab="skins" data-icon="star">Skins</button><button type="button" role="tab" data-tab="players" data-icon="person">Characters</button></div><span id="armoryCoins" class="balance" hidden><i class="coin"></i><b></b></span></header>
+  <div class="plaque"><small id="gunRarity"></small><h2 id="gunName"></h2><p id="gunBlurb"></p></div>
+  <button id="inspect" type="button" data-icon="eye">Inspect</button>
   <div class="panel">
-    <p id="gunBlurb"></p>
-    <dl id="stats"></dl>
-    <div id="tabs" class="switch" role="group" aria-label="What to change"><button type="button" data-tab="weapons">Weapons</button><button type="button" data-tab="skins">Skins</button><button type="button" data-tab="players">Players</button></div>
-    <div id="kinds" class="switch" role="group" aria-label="Type of blaster"><button type="button" data-kind="classic">Classic</button><button type="button" data-kind="exotic">Exotic</button><button type="button" data-kind="epic">Epic</button><button type="button" data-kind="fun">Fun</button></div>
-    <div id="guns" role="group" aria-label="Blasters"></div>
-    <div id="finishes" role="group" aria-label="Skins"></div>
-    <div id="outfits" role="group" aria-label="Players"></div>
+    <div id="stats"></div>
+    <div id="kinds" class="tabs thin" role="tablist"><button type="button" role="tab" data-kind="classic">Classic</button><button type="button" role="tab" data-kind="exotic">Exotic</button><button type="button" role="tab" data-kind="epic">Epic</button><button type="button" role="tab" data-kind="fun">Fun</button></div>
+    <div id="shelf" class="shelf"></div>
     <p class="note" id="armoryNote" role="status"></p>
-    <div class="deal"><button class="primary" id="equip" type="button"></button><button id="tryIt" type="button" hidden>Try it free</button></div>
+    <div class="slots" id="slots" role="group" aria-label="Weapon slots"></div>
+    <div class="deal"><button class="go" id="equip" type="button"><b></b></button><button id="tryIt" type="button" hidden data-icon="tap">Try it free</button></div>
   </div>
 </section>
 
@@ -106,67 +140,75 @@
   <div class="sheet">
     <p id="lobbyTitle">Send this code to your friend</p>
     <div class="invite"><strong id="roomCode"></strong><canvas id="qr" role="img" aria-label="QR code to join this duel"></canvas></div>
-    <ul id="lobbyPlayers"></ul>
+    <ul id="lobbyPlayers" class="players"></ul>
     <p class="note" id="lobbyNote" role="status"></p>
-    <button class="primary" id="ready">I'm ready</button>
-    <div class="row three">
-      <button id="lobbyArmory">Armory</button>
-      <button id="share">Share link</button>
-      <button class="leave">Leave</button>
-    </div>
+    <button class="go" id="ready" data-icon="check"><b>I'm ready</b></button>
+    <div class="three"><button id="lobbyArmory" data-icon="armory">Armory</button><button id="share" data-icon="share">Share</button><button class="leave" data-icon="close">Leave</button></div>
   </div>
 </section>
 
 <section id="hud">
-  <div class="bars">
-    <div class="bar mine"><span id="myName"></span><i><b id="myHp"></b><u id="myShield"></u></i><em id="myScore"></em></div>
-    <div id="clock"></div>
-    <div class="bar theirs"><span id="foeName"></span><i><b id="foeHp"></b><u id="foeShield"></u></i><em id="foeScore"></em></div>
-  </div>
-  <canvas id="radar" width="184" height="184" aria-hidden="true"></canvas>
+  <div id="vitals"><div class="who"><span id="myName"></span><em id="myScore"></em></div><div class="meter hp"><b id="myHp"></b><s id="myGhost"></s></div><div class="meter sh"><b id="myShield"></b></div><div id="chips"></div></div>
+  <div id="center-top"><canvas id="compass" width="440" height="44" aria-hidden="true"></canvas><div id="clock"></div><div id="goal"></div></div>
+  <div id="foe"><div class="who"><em id="foeScore"></em><span id="foeName"></span></div><div class="meter hp"><b id="foeHp"></b></div><div class="meter sh"><b id="foeShield"></b></div></div>
+  <button id="radarOpen" type="button" aria-label="Open the map"><canvas id="radar" width="220" height="220"></canvas></button>
   <ol id="board" aria-label="Scores"></ol>
-  <button id="worldCode" hidden></button>
-  <button id="tune" aria-label="Settings">⚙</button>
+  <div id="tools"><button id="quit" class="square leave" data-icon="close" aria-label="Leave the game"></button><button id="tune" class="square" data-icon="gear" aria-label="Settings"></button><button id="worldCode" hidden data-icon="share"><span></span></button><span id="ping"><i></i><i></i><i></i><b></b></span></div>
   <div id="feed" role="status"></div>
-  <button id="jump">Jump</button>
-  <button id="bomb">Bomb<b>2</b></button>
-  <div id="stick" aria-label="Walk"><i id="knob"></i></div>
+  <div id="medal" role="status"></div>
   <div id="combo"></div>
-  <button id="quit" class="leave" aria-label="Leave the game">✕</button>
-  <div id="cross"><i></i><i></i><i></i><i></i></div>
+  <div id="cross"><i></i><i></i><i></i><i></i><u></u></div>
+  <div id="hitx"><i></i><i></i><i></i><i></i></div>
   <div id="hitmark"></div>
-  <div id="arrow"></div>
+  <div id="arrows"></div>
+  <svg id="ring" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="44"/><circle id="ringOn" cx="50" cy="50" r="44" pathLength="100"/></svg>
   <button id="relock" hidden>This is my opponent</button>
   <p id="hint" role="status"></p>
   <pre id="debug" hidden></pre>
-  <div class="gear">
-    <button id="over"><b></b><span>Boost</span></button>
-    <button id="shield">Shield</button>
-    <button id="flash">Flash</button>
-    <button id="motion">Motion</button>
-    <button id="zoom">1×</button>
-  </div>
-  <div class="trigger">
-    <button id="swap"></button>
-    <button id="fire" aria-label="Fire"><span id="ammo"></span></button>
-    <button id="reload">Reload</button>
+  <div id="pad">
+    <div id="stick" aria-label="Walk"><i id="knob"></i></div>
+    <button id="fire" aria-label="Fire"><span id="ammo"></span><small id="mag"></small></button>
+    <button id="jump" data-icon="jump" aria-label="Jump"></button>
+    <button id="bomb" data-icon="bomb" aria-label="Energy bomb"><b>2</b></button>
+    <button id="reload" data-icon="reload" aria-label="Reload"></button>
+    <button id="zoom" data-icon="aim" aria-label="Aim"></button>
+    <button id="over" data-icon="boost" aria-label="Boost"><b></b></button>
+    <button id="shield" data-icon="shield" aria-label="Shield"></button>
+    <button id="flash" data-icon="flash" aria-label="Flash"></button>
+    <button id="motion" data-icon="motion" aria-label="Aim by turning the phone"></button>
+    <button id="swap" aria-label="Change weapon. Hold to inspect it."><canvas width="220" height="96"></canvas><span></span></button>
   </div>
 </section>
 
 <section id="banner" role="status"><strong></strong><span></span></section>
+<button id="skip" type="button" hidden data-icon="next">Skip</button>
+
+<section id="tacmap" role="dialog" aria-label="Map" hidden>
+  <header class="bar-top"><h2></h2><button class="square" id="tacClose" type="button" data-icon="close" aria-label="Close the map"></button></header>
+  <canvas></canvas>
+  <div class="map-tools"><button class="square" id="tacIn" type="button" data-icon="plus" aria-label="Zoom in"></button><button class="square" id="tacOut" type="button" data-icon="minus" aria-label="Zoom out"></button></div>
+  <ul class="legend"></ul>
+</section>
+
+<section id="results" class="screen">
+  <div class="split">
+    <div><small id="resKind"></small><h2 id="resTitle"></h2><p id="resText"></p><div id="resStats" class="nums"></div><ul id="resBadges" class="badges"></ul><div class="card gain"><span class="rank" id="resRank"></span><div><div class="line"><b id="resXp"></b><span id="resCoins" class="balance"><i class="coin"></i><b></b></span></div><div class="xp"><i id="resBar"></i></div></div></div></div>
+    <div><h3>Scoreboard</h3><ol id="resBoard" class="scores"></ol></div>
+  </div>
+  <footer class="foot"><p class="note" id="resNote" role="status"></p><div class="three"><button class="go" id="resAgain" type="button" data-icon="reload"><b>Play again</b></button><button id="resLobby" type="button" data-icon="people">Back to lobby</button><button class="leave" type="button" data-icon="close">Leave</button></div></footer>
+</section>
 
 <section id="end" class="screen">
   <div class="sheet">
     <h2 id="endTitle"></h2>
     <p id="endText"></p>
-    <button class="primary" id="again">Play again</button>
-    <div class="row">
-      <button id="endArmory">Armory</button>
-      <button class="leave">Leave</button>
-    </div>
+    <div id="endStats" class="nums"></div>
+    <button class="go" id="again" data-icon="reload"><b>Play again</b></button>
+    <div class="three two"><button id="endArmory" data-icon="armory">Armory</button><button class="leave" data-icon="close">Leave</button></div>
   </div>
 </section>
-<section id="rules" role="dialog" aria-modal="true" aria-labelledby="rulesTitle" hidden>
+
+<section id="rules" class="over" role="dialog" aria-modal="true" aria-labelledby="rulesTitle" hidden>
   <div class="sheet">
     <h2 id="rulesTitle">Play safe</h2>
     <ul>
@@ -176,24 +218,28 @@
       <li>In the world mode, sit or stand still too. Turn your phone or drag to look around.</li>
       <li>The flash fills the screen with bright light. Don’t play if bright flashes are a problem for you.</li>
     </ul>
-    <button class="primary" id="rulesOk" type="button">I understand</button>
+    <button class="go" id="rulesOk" type="button" data-icon="check"><b>I understand</b></button>
     <button id="rulesBack" type="button">Back</button>
   </div>
 </section>
-<section id="settings" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" hidden>
-  <div class="sheet">
-    <h2 id="settingsTitle">Settings</h2>
-    <p>World graphics</p>
-    <div id="levels" role="group" aria-label="World graphics"></div>
-    <p class="note" id="levelNote" role="status"></p>
-    <label>Field of view<input type="range" name="fov" min="65" max="100"><output></output></label>
-    <label>Camera shake<input type="range" name="shake" min="0" max="100" step="5"><output></output></label>
-    <label>Look speed<input type="range" name="look" min="40" max="200" step="5"><output></output></label>
-    <label>Volume<input type="range" name="volume" min="0" max="100" step="5"><output></output></label>
-    <label>Background sound<input type="range" name="ambience" min="0" max="100" step="5"><output></output></label>
-    <button class="primary" id="settingsClose" type="button">Done</button>
+
+<section id="settings" class="over" role="dialog" aria-modal="true" aria-label="Settings" hidden>
+  <div class="sheet wide">
+    <header class="bar-top"><h2>Settings</h2><button class="square" id="settingsClose" type="button" data-icon="close" aria-label="Close settings"></button></header>
+    <div class="tabs" id="setTabs" role="tablist"><button type="button" role="tab" data-tab="graphics" data-icon="screen">Graphics</button><button type="button" role="tab" data-tab="aim" data-icon="aim">Aiming</button><button type="button" role="tab" data-tab="controls" data-icon="controls">Controls</button><button type="button" role="tab" data-tab="sound" data-icon="sound">Sound</button><button type="button" role="tab" data-tab="access" data-icon="eye">Comfort</button></div>
+    <div class="scroll" id="setBody"></div>
   </div>
 </section>
+
+<section id="editor" hidden>
+  <div class="sheet"><p>Drag a button to move it. Tap one to change its size.</p><label>Size<input type="range" min="60" max="150" step="5" id="editSize"><output></output></label><div class="three"><button id="editReset" type="button" data-icon="reload">Reset</button><button id="editCancel" type="button" data-icon="close">Cancel</button><button class="go" id="editSave" type="button" data-icon="check"><b>Save</b></button></div></div>
+</section>
+
+<section id="confirm" class="over" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle" hidden>
+  <div class="sheet"><canvas width="360" height="200"></canvas><h2 id="confirmTitle"></h2><p></p><div class="three two"><button id="confirmNo" type="button">Not now</button><button class="go" id="confirmYes" type="button"><b></b></button></div></div>
+</section>
+
+<section id="unlock" hidden><div class="burst"></div><small></small><h2></h2><canvas width="720" height="400"></canvas><button class="go" type="button" data-icon="check"><b>Equip now</b></button></section>
 <script type="module" src="/js/main.js"></script>
 </body>
 </html>

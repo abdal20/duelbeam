@@ -69,6 +69,24 @@ export class Net {
     });
   }
 
+  rooms() {
+    return new Promise((resolve, reject) => {
+      const ws = new WebSocket(`${server.replace(/^http/, 'ws')}/ws`);
+      const timer = setTimeout(() => ws.close(), 70000);
+      ws.onopen = () => ws.send(JSON.stringify({ t: 'rooms' }));
+      ws.onmessage = (event) => {
+        const msg = JSON.parse(event.data);
+        if (msg.t !== 'rooms') return;
+        resolve(msg.list);
+        ws.close();
+      };
+      ws.onclose = () => {
+        clearTimeout(timer);
+        reject(new Error('closed'));
+      };
+    });
+  }
+
   resume() {
     if (this.seat) this.open({ t: 'resume', ...this.seat });
   }

@@ -21,6 +21,7 @@ const TABLES = `
   create table if not exists ledger (
     id text primary key, wallet text not null references wallets(id), kind text not null, coins integer not null, ref text, at timestamptz not null default now()
   );
+  alter table wallets add column if not exists xp integer not null default 0;
   create index if not exists ledger_ref on ledger (ref);`;
 
 class Database {
@@ -45,11 +46,11 @@ class Database {
     return this.first('select * from wallets where id = $1', [id]);
   }
 
-  earn(id, amount, day) {
+  earn(id, amount, day, xp = 0) {
     return this.first(`
       with old as (select id, case when earned_day = $3 then earned else 0 end as had from wallets where id = $1 for update),
       gain as (select id, had, greatest(0, least($2::int, $4::int - had)) as extra from old)
-      update wallets w set coins = w.coins + g.extra, earned = g.had + g.extra, earned_day = $3 from gain g where w.id = g.id returning w.*, g.extra`, [id, amount, day, EARN.dailyCap]);
+      update wallets w set coins = w.coins + g.extra, earned = g.had + g.extra, earned_day = $3, xp = w.xp + $5::int from gain g where w.id = g.id returning w.*, g.extra`, [id, amount, day, EARN.dailyCap, xp]);
   }
 
   bonus(id, day, yesterday) {
@@ -105,7 +106,7 @@ class Notebook {
   }
 
   async create(id) {
-    const wallet = { id, coins: EARN.welcome, owned: [], streak: 0, bonus_day: null, earned: 0, earned_day: null };
+    const wallet = { id, coins: EARN.welcome, owned: [], streak: 0, bonus_day: null, earned: 0, earned_day: null, xp: 0 };
     this.wallets.set(id, wallet);
     return this.keep(wallet);
   }
@@ -115,12 +116,12 @@ class Notebook {
     return wallet ? { ...wallet, owned: [...wallet.owned] } : null;
   }
 
-  async earn(id, amount, day) {
+  async earn(id, amount, day, xp = 0) {
     const w = this.wallets.get(id);
     if (!w) return null;
     const had = w.earned_day === day ? w.earned : 0;
     const extra = Math.max(0, Math.min(amount, EARN.dailyCap - had));
-    Object.assign(w, { coins: w.coins + extra, earned: had + extra, earned_day: day });
+    Object.assign(w, { coins: w.coins + extra, earned: had + extra, earned_day: day, xp: (w.xp ?? 0) + xp });
     return this.keep(w, extra);
   }
 
@@ -191,8 +192,8 @@ export class Bank {
     return clean ? this.note(await this.store.find(idOf(clean))) : null;
   }
 
-  async earn(id, amount) {
-    return this.note(await this.store.earn(id, amount, today()));
+  async earn(id, amount, xp = 0) {
+    return this.note(await this.store.earn(id, amount, today(), xp));
   }
 
   async bonus(id) {

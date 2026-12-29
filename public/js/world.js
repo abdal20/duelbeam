@@ -6,6 +6,7 @@ import { makeFighter, dropFighter, poseFighter, arm } from './fighter.js';
 import { Flyers, sendFlying } from './flyers.js';
 import { Effects, hitSpot, surfaceUnder } from './effects.js';
 import { settings } from './quality.js';
+import { drawMap, drawFoes } from './tacmap.js';
 
 const DELAY = 140;
 const SEND_MS = 66;
@@ -82,6 +83,42 @@ export class WorldGame {
     this.keys = new Set();
   }
 
+  /* The same work as loadMap, split into real steps so the loading bar can show them. */
+  async prepare(id, step) {
+    const next = MAPS[cleanMap(id)];
+    if (next === this.map) return;
+    const paint = () => new Promise((done) => { requestAnimationFrame(() => setTimeout(done)); });
+    this.clearMap();
+    const { quality } = this.scene;
+    if (quality.level !== quality.learned && quality.choice === 'auto') quality.reset();
+    this.preset = quality.preset;
+    step(0.15, 'Building the map');
+    await paint();
+    const built = buildArena(next, this.scene.renderer, this.preset);
+    step(0.5, 'Placing effects and weather');
+    await paint();
+    this.map = next;
+    this.built = built;
+    this.finishMap(next);
+    step(0.7, 'Preparing materials');
+    await paint();
+    await this.scene.warmSlowly();
+    step(1, 'Ready');
+    await paint();
+    this.events.mapped(next);
+  }
+
+  finishMap(next) {
+    this.effects = new Effects(this.scene, this.built, next, this.preset);
+    this.effects.broken = (at) => this.events.heard('smash', Math.max(0, 0.8 - Math.hypot(at[0] - this.x, at[2] - this.z) / 26), at);
+    this.scene.world.add(this.built.group);
+    this.scene.setMood(this.built);
+    if (this.spare) return;
+    this.spare = makeFighter('bone');
+    this.spare.group.visible = false;
+    this.scene.world.add(this.spare.group);
+  }
+
   loadMap(id, again = false) {
     const next = MAPS[cleanMap(id)];
     if (next === this.map && !again) return;
@@ -94,15 +131,7 @@ export class WorldGame {
     this.built = buildArena(next, this.scene.renderer, this.preset);
     hidden[0]?.forEach((v, i) => { this.built.items[i].visible = v; });
     hidden[1]?.forEach((v, i) => { this.built.cells[i].visible = v; });
-    this.effects = new Effects(this.scene, this.built, next, this.preset);
-    this.effects.broken = (at) => this.events.heard('smash', Math.max(0, 0.8 - Math.hypot(at[0] - this.x, at[2] - this.z) / 26), at);
-    this.scene.world.add(this.built.group);
-    this.scene.setMood(this.built);
-    if (!this.spare) {
-      this.spare = makeFighter('bone');
-      this.spare.group.visible = false;
-      this.scene.world.add(this.spare.group);
-    }
+    this.finishMap(next);
     this.scene.warm();
     this.events.mapped(next);
   }
@@ -124,9 +153,21 @@ export class WorldGame {
     this.built = null;
   }
 
+  /* What is next to the player that they could use. */
+  prompt() {
+    if (!this.map || !this.alive || this.phase !== 'live' || this.y > 6) return '';
+    const close = (list, far) => list.find((p) => Math.abs((p.y ?? 0) - this.y) < 1 && Math.hypot(p.x - this.x, p.z - this.z) < far);
+    if (close(this.map.warps, 3.2)) return 'Walk in to jump across the map';
+    if (close(this.map.pads, 2.4)) return 'Step on it to launch';
+    if (this.map.pickups.some((p, i) => p.kind === 'mega' && this.built.items[i].visible && Math.abs(p.y - this.y) < 2.4 && Math.hypot(p.x - this.x, p.z - this.z) < 5)) return 'Mega power: grab it';
+    return '';
+  }
+
   dispose() {
+    this.scene.view.visible = true;
     this.others.forEach(({ model }) => dropFighter(model));
     if (this.spare) dropFighter(this.spare);
+    if (this.hero) dropFighter(this.hero);
     this.beams.forEach(({ mesh }) => disposeTree(mesh));
     this.blasts.forEach(({ group }) => disposeTree(group));
     this.dots.forEach(disposeTree);
@@ -149,7 +190,10 @@ export class WorldGame {
   onMessage(msg) {
     if (msg.t === 'world') {
       this.loadMap(msg.map);
-      Object.assign(this, { you: msg.you, code: msg.code, online: msg.online, goal: msg.goal, phase: msg.phase, offset: null });
+      Object.assign(this, { you: msg.you, code: msg.code, online: msg.online, goal: msg.goal, phase: msg.phase, offset: null, room: msg.room ?? null, host: msg.host, loadout: msg.loadout ?? null, dead: false });
+      this.endsAt = msg.endsIn === null || msg.endsIn === undefined ? 0 : performance.now() + msg.endsIn;
+      this.liveAt = performance.now() + (msg.liveIn ?? 0);
+      this.cinema = msg.phase === 'intro' ? { kind: 'intro', from: performance.now(), time: Math.max(600, (msg.liveIn ?? 0) - 1200) } : null;
       this.events.entered(this);
     } else if (msg.t === 'roster') {
       this.list = [...msg.list].sort((a, b) => b.tags - a.tags || a.id - b.id);
@@ -186,7 +230,14 @@ export class WorldGame {
       this.built.items.forEach((item, id) => { item.visible = !msg.off.includes(id); });
       this.built.cells.forEach((cell, id) => { cell.visible = !(msg.cells ?? []).includes(id); });
     } else if (msg.t === 'cell') this.built.cells[msg.id].visible = true;
-    else if (msg.t === 'bomb') this.addBomb(msg);
+    else if (msg.t === 'reload') {
+      const other = this.others.get(msg.by);
+      if (other && WEAPONS[msg.w]) {
+        other.model.reload = { age: 0, time: WEAPONS[msg.w].reload / 1000 };
+        const { x, y, z } = other.model.group.position;
+        this.events.heard('mag-out', 0.45, [x, y + 1.2, z]);
+      }
+    } else if (msg.t === 'bomb') this.addBomb(msg);
     else if (msg.t === 'boom') this.explode(msg);
     else if (msg.t === 'push') {
       this.push = { x: msg.x, z: msg.z };
@@ -213,13 +264,20 @@ export class WorldGame {
       }
       if (msg.who === this.you) this.dead = true;
       this.events.tagged(msg, this);
+    } else if (msg.t === 'go') {
+      this.phase = 'live';
+      this.cinema = null;
+      this.endsAt = msg.endsIn === null ? 0 : performance.now() + msg.endsIn;
+      this.events.again();
     } else if (msg.t === 'over') this.events.over(msg.by === this.you);
     else if (msg.t === 'dealt') this.events.dealt(msg);
     else if (msg.t === 'won') {
       this.phase = 'over';
+      this.cinema = { kind: 'winner', id: msg.by ?? this.you, from: performance.now(), time: 1e9 };
       this.events.won(msg, this);
     } else if (msg.t === 'again') {
       this.phase = 'live';
+      this.cinema = null;
       this.events.again();
     }
   }
@@ -335,7 +393,8 @@ export class WorldGame {
     const { bones, mesh } = other.model;
     const from = other.model.tip.clone().applyQuaternion(bones.gun.quaternion).add(bones.gun.position);
     mesh.localToWorld(from);
-    other.model.kick = 1;
+    Object.assign(other.model, { kick: 1, quiet: 0, reload: null });
+    other.loudAt = performance.now();
     const to = new THREE.Vector3(...msg.to);
     const beam = this.beams[this.nextBeam];
     this.nextBeam = (this.nextBeam + 1) % this.beams.length;
@@ -388,6 +447,7 @@ export class WorldGame {
   }
 
   look(dx, dy) {
+    if (this.cinema) return;
     this.yaw = turn(0, this.yaw - dx);
     this.pitch = Math.max(-1.35, Math.min(1.35, this.pitch - dy));
   }
@@ -427,6 +487,25 @@ export class WorldGame {
     return { y: this.yaw, p: this.pitch, at: Math.round(this.serverNow(performance.now()) - DELAY) };
   }
 
+  angleTo(x, z) {
+    return -Math.PI / 2 - turn(this.yaw, Math.atan2(-(x - this.x), -(z - this.z)));
+  }
+
+  /* Aim help: turning slows down a little while the crosshair is close to someone in view. */
+  drag() {
+    if (!settings.assist) return 1;
+    const way = aimFrom(this.yaw, this.pitch);
+    for (const s of this.seen ?? []) {
+      if (s.other.flags & 12) continue;
+      const to = [s.x - this.x, s.y + 1.1 - this.y - EYE, s.z - this.z];
+      const far = Math.hypot(...to);
+      if (far > 32 || far < 1) continue;
+      const off = Math.acos(Math.min(1, (to[0] * way[0] + to[1] * way[1] + to[2] * way[2]) / far));
+      if (off < Math.atan2(0.75, far) + 0.012 && castShot(this.map, [this.x, this.y + EYE, this.z], to.map((v) => v / far), [], 1).reach > far - 0.6) return 1 - 0.55 * (settings.assist / 100);
+    }
+    return 1;
+  }
+
   hurtAngle(now) {
     if (!this.hurtFrom || now - this.hurtAt > 1100) return null;
     const side = turn(this.yaw, Math.atan2(-(this.hurtFrom[0] - this.x), -(this.hurtFrom[1] - this.z)));
@@ -438,6 +517,56 @@ export class WorldGame {
     this.vy = JUMP;
     this.grounded = false;
     this.events.jumped();
+  }
+
+  skipIntro() {
+    if (this.cinema?.kind === 'intro') this.cinema.time = Math.min(this.cinema.time, performance.now() - this.cinema.from + 350);
+  }
+
+  /* Flies from high above the map down to the player, or circles the winner. */
+  film(now, time) {
+    const { camera } = this.scene;
+    const { kind, from, time: long, id } = this.cinema;
+    const { half } = this.map;
+    if (kind === 'intro') {
+      const t = Math.min(1, (now - from) / long);
+      const e = t * t * (3 - 2 * t);
+      const turn_ = Math.atan2(this.x, this.z) - (1 - e) * 1.5;
+      const far = half * (0.95 - e * 0.2);
+      const start = new THREE.Vector3(Math.sin(turn_) * far, 13 - e * 4, Math.cos(turn_) * far);
+      const end = new THREE.Vector3(this.x, this.y + EYE, this.z);
+      const near = Math.max(0, (t - 0.55) / 0.45) ** 2;
+      camera.position.lerpVectors(start, end, near * (3 - 2 * near));
+      const target = new THREE.Vector3(0, 1.6, 0).lerp(end.clone().add(new THREE.Vector3(...aimFrom(this.yaw, 0)).multiplyScalar(6)), near);
+      camera.lookAt(target);
+      if (t >= 1) this.cinema = null;
+      return true;
+    }
+    const me = this.names.get(this.you);
+    const other = this.others.get(id);
+    let spot = other?.model.group.position;
+    if (id === this.you || !other) {
+      if (!this.hero) {
+        this.hero = makeFighter(me?.finish ?? 'bone', me?.outfit);
+        this.scene.world.add(this.hero.group);
+      }
+      for (const part of ['ring', 'bubble', 'tag']) this.hero[part].visible = false;
+      this.hero.group.visible = true;
+      if (WEAPONS[this.scene.weapon]) arm(this.hero, this.scene.weapon);
+      const cheer = Math.max(0, Math.sin(time * 5.5)) * 0.22;
+      poseFighter(this.hero, this.map, { x: this.x, y: this.y + cheer, z: this.z, yaw: this.yaw, pitch: 0.5 }, time, 1 / 60, 1, null);
+      spot = { x: this.x, y: this.y, z: this.z };
+    }
+    const yaw = (id === this.you || !other ? this.yaw : other.model.group.rotation.y) + Math.PI;
+    const a = yaw + Math.sin((now - from) / 2600) * 0.7 + 0.35;
+    const wide = this.scene.aspect > 1;
+    const eye = [spot.x, spot.y + 1.35, spot.z];
+    const way = [Math.sin(a), 0.1, Math.cos(a)];
+    const { reach } = castShot(this.map, eye, way, [], 1);
+    const gap = Math.max(1.1, Math.min(wide ? 3 : 4.6, reach - 0.3));
+    camera.position.set(eye[0] + way[0] * gap, eye[1] + 0.25, eye[2] + way[2] * gap);
+    camera.lookAt(spot.x, spot.y + (wide ? 1.15 : -0.35), spot.z);
+    return true;
   }
 
   walk(dt) {
@@ -468,6 +597,7 @@ export class WorldGame {
         this.effects.dust(this.x, this.y, this.z, this.drop);
       }
     }
+    this.scene.running = push > 0.85 && -sy > Math.abs(sx) && this.grounded && this.speed > SPEED * 0.8 ? 1 : 0;
     this.strafe = push > 0.12 ? sx / Math.max(1, Math.hypot(sx, sy)) : 0;
   }
 
@@ -509,6 +639,10 @@ export class WorldGame {
     const jolt = this.shake ** 2 * 0.05 * feel;
     const wobble = (rate, seed) => Math.sin(time * rate + seed) * 0.6 + Math.sin(time * rate * 1.73 + seed * 2.1) * 0.4;
     camera.rotation.set(this.pitch + wobble(41, 1) * jolt, this.yaw + wobble(37, 4) * jolt, this.low * 0.5 + wobble(33, 7) * jolt * 0.8 + (this.roll + Math.sin(walk) * this.stepIn * 0.0035 * steady + (Math.sin(time * 55) * this.jerk * 0.0025)) * feel, 'YXZ');
+    if (this.hero) this.hero.group.visible = false;
+    const film = this.cinema && this.film(now, time);
+    if (film) camera.updateMatrixWorld();
+    this.scene.view.visible = !film && !this.dead;
     this.moveBombs(dt, now);
     this.seen = this.spots(now);
     this.live = this.scene.quality.preset.live;
@@ -536,67 +670,69 @@ export class WorldGame {
     model.ring.visible = !!(flags & 8);
     model.bubble.visible = !!(flags & 1);
     model.uniforms.lightColor.value.setHex(flags & 2 ? 0xd8ff3e : 0x7fd4ff);
-    model.tag.visible = far < 30;
+    model.tag.visible = far < 30 && !this.cinema;
     if (model.group.visible && model.tag.visible) model.tag.write(this.name(id), hp);
     model.mesh.castShadow = model.carry.castShadow = this.live;
     if (WEAPONS[other.gun]) arm(model, other.gun);
     poseFighter(model, this.map, spot, time, dt, id, far < 20 && model.group.visible ? this.feet : null);
   }
 
-  drawRadar(canvas) {
-    if (!this.map) return;
+  drawRadar(canvas, foe) {
+    if (!this.map || !this.built) return;
     const ctx = canvas.getContext('2d');
     const size = canvas.width;
-    const scale = size / 2 / (this.map.half * 0.6 + 4);
-    const { half } = this.map;
+    const scale = size / 2 / (this.map.half * 0.55 + 4);
+    const middle = size / 2;
+    const outline = () => {
+      ctx.beginPath();
+      for (let i = 0; i < 8; i += 1) ctx.lineTo(middle + Math.cos((i + 0.5) * 0.7854) * middle, middle + Math.sin((i + 0.5) * 0.7854) * middle);
+      ctx.closePath();
+    };
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, size, size);
     ctx.save();
-    ctx.beginPath();
-    ctx.arc(size / 2, size / 2, size / 2 - 2, 0, 7);
-    ctx.fillStyle = '#1b1424cc';
+    outline();
+    ctx.fillStyle = '#0b0e11';
+    ctx.globalAlpha = 0.85;
     ctx.fill();
     ctx.clip();
-    ctx.translate(size / 2, size / 2);
+    ctx.translate(middle, middle);
     ctx.rotate(this.yaw);
     ctx.scale(scale, scale);
     ctx.translate(-this.x, -this.z);
-    ctx.fillStyle = '#7a63a0';
-    for (const b of this.map.boxes) {
-      ctx.globalAlpha = b.y ? 0.45 : 1;
-      ctx.fillRect(b.x - b.w / 2, b.z - b.d / 2, b.w, b.d);
-    }
-    ctx.globalAlpha = 1;
-    for (const [list, color, wide] of [[this.map.pads, '#ffb02e', 1], [this.map.warps, '#7fd4ff', 1.4], [this.map.cells.filter((_, i) => this.built.cells[i].visible), '#ff5a1f', 0.8]]) {
-      ctx.fillStyle = color;
-      for (const p of list) {
-        ctx.beginPath();
-        ctx.arc(p.x, p.z, wide, 0, 7);
-        ctx.fill();
-      }
-    }
-    ctx.strokeStyle = '#ff5a47';
-    ctx.lineWidth = 0.4;
-    ctx.strokeRect(-half, -half, half * 2, half * 2);
-    this.map.pickups.forEach((p, i) => {
-      if (!this.built.items[i].visible) return;
-      const wide = p.kind === 'mega' ? 2.2 : 1.1;
-      ctx.fillStyle = { heal: '#6ef2a0', charge: '#ffd23e', mega: '#ffffff' }[p.kind];
-      ctx.fillRect(p.x - wide / 2, p.z - wide / 2, wide, wide);
-    });
-    ctx.fillStyle = '#ff5a47';
-    for (const s of this.seen ?? []) {
-      if (s.other.flags & 4) continue;
-      ctx.beginPath();
-      ctx.arc(s.x, s.z, 0.85, 0, 7);
-      ctx.fill();
-    }
+    drawMap(ctx, this, scale);
+    drawFoes(ctx, this, performance.now(), foe, scale);
     ctx.restore();
+    outline();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#eef2f055';
+    ctx.stroke();
     ctx.fillStyle = '#d8ff3e';
     ctx.beginPath();
-    ctx.moveTo(size / 2, size / 2 - 9);
-    ctx.lineTo(size / 2 + 6, size / 2 + 7);
-    ctx.lineTo(size / 2 - 6, size / 2 + 7);
+    ctx.moveTo(middle, middle - 11);
+    ctx.lineTo(middle + 8, middle + 9);
+    ctx.lineTo(middle, middle + 5);
+    ctx.lineTo(middle - 8, middle + 9);
     ctx.fill();
+  }
+
+  drawCompass(canvas) {
+    const ctx = canvas.getContext('2d');
+    const { width, height } = canvas;
+    ctx.clearRect(0, 0, width, height);
+    ctx.textAlign = 'center';
+    ctx.font = 'italic 800 32px Barlow, sans-serif';
+    for (let i = 0; i < 24; i += 1) {
+      const off = turn(-this.yaw, (i * Math.PI) / 12);
+      if (Math.abs(off) > 1.2) continue;
+      const x = width / 2 + (off / 1.2) * (width / 2);
+      ctx.globalAlpha = 1 - (Math.abs(off) / 1.2) ** 2;
+      ctx.fillStyle = '#eef2f0';
+      if (i % 6 === 0) ctx.fillText('NESW'[i / 6], x, 32);
+      else ctx.fillRect(x - 1.5, i % 3 ? 16 : 10, 3, i % 3 ? 8 : 16);
+    }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#d8ff3e';
+    ctx.fillRect(width / 2 - 14, height - 5, 28, 5);
   }
 }

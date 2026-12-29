@@ -7,7 +7,7 @@ import { gather } from './public/js/people.js';
 import { Tracker, toWorld, toView } from './public/js/tracker.js';
 import { World } from './world.js';
 import { MAPS, EYE, JUMP, BOMB, settle, glide, groundAt, castShot, aimFrom, throwBomb, rollBomb, blastAt } from './public/js/world-map.js';
-import { damageFor, cleanLoadout, cleanFinish, cleanOutfit, priceOf, WEAPONS, FINISHES, OUTFITS, PRICES, PACKS, EARN } from './public/js/rules.js';
+import { damageFor, cleanLoadout, cleanFinish, cleanOutfit, cleanRoom, roomLoadout, kindOf, levelOf, xpFor, priceOf, WEAPONS, FINISHES, OUTFITS, PRICES, PACKS, EARN } from './public/js/rules.js';
 import { openBank, cleanKey, newKey, idOf } from './bank.js';
 import { KINDS } from './public/js/skins.js';
 
@@ -580,4 +580,157 @@ test('every skin uses a real pattern and is accepted by the server', () => {
     assert.ok(KINDS.includes(look.kind ?? 'plain'), id);
     assert.ok(Number.isInteger(look.shell) && Number.isInteger(look.trim), id);
   }
+});
+
+async function roomed(room, name = 'Zoe') {
+  const c = await client();
+  c.ws.on('message', (raw) => { const m = JSON.parse(raw); if (['lobby', 'world', 'roster', 'place', 'snap', 'won', 'rematch'].includes(m.t)) c[m.t] = m; if (m.t === 'go') c.went = (c.went ?? 0) + 1; });
+  c.enter = async (first) => { c.send({ t: 'world', name, ...first }); await c.until(() => c.lobby); return c; };
+  return room ? c.enter({ how: 'create', room }) : c;
+}
+const quick = (world) => Object.assign(world, { startMs: 20, introMs: 20, gatherMs: 40 });
+const noBots = (world, ...views) => {
+  assert.ok(world.members.every((m) => !m.bot), 'the server has no bots');
+  for (const v of views) assert.ok(v.roster.list.every((p) => !p.bot), 'nobody is told about bots');
+};
+
+test('a room for real players never gets a bot: not alone, not after a reconnect, not in the next round', async () => {
+  const a = await roomed({ mode: 'people', bots: 9, max: 4, goal: 5 }, 'Ana');
+  const world = quick(server.worlds.get(a.code));
+  assert.equal(a.lobby.room.bots, 0);
+  assert.equal(a.lobby.can, false);
+  a.send({ t: 'start' });
+  await wait(80);
+  assert.equal(world.phase, 'lobby');
+  noBots(world);
+  const b = await roomed(null, 'Ben');
+  await b.enter({ how: 'join', code: a.code });
+  await a.until(() => a.lobby.list.length === 2 && a.lobby.can);
+  b.send({ t: 'start' });
+  await wait(60);
+  assert.equal(world.phase, 'lobby', 'only the host can start');
+  a.send({ t: 'start' });
+  await a.until(() => a.went === 1 && b.went === 1);
+  noBots(world, a, b);
+
+  const { token } = b;
+  b.ws.terminate();
+  await a.until(() => !world.people.find((m) => m.name === 'Ben').ws);
+  noBots(world, a);
+  const again = await roomed(null);
+  again.send({ t: 'resume', code: a.code, token });
+  await again.until(() => again.world && again.roster?.list.length === 2);
+  noBots(world, a, again);
+
+  world.finish(world.people[0]);
+  await a.until(() => a.won && again.won);
+  assert.deepEqual(a.won.list.map((p) => p.name).sort(), ['Ana', 'Ben']);
+  a.send({ t: 'ready', on: true });
+  await a.until(() => a.rematch?.ready === 1);
+  again.send({ t: 'ready', on: true });
+  await a.until(() => a.went === 2);
+  await wait(150);
+  noBots(world, a, again);
+  again.send({ t: 'leave' });
+  await a.until(() => world.phase === 'lobby');
+  noBots(world);
+  a.send({ t: 'leave' });
+});
+
+test('quick match waits for real players, starts by itself and keeps names private', async () => {
+  const a = await roomed(null, 'Ana');
+  await a.enter({ how: 'quick' });
+  const world = quick(server.worlds.get(a.code));
+  assert.equal(a.lobby.room.mode, 'people');
+  assert.equal(a.lobby.startsIn, null);
+  a.send({ t: 'set', room: { bots: 5, mode: 'mixed' } });
+  a.send({ t: 'start' });
+  const b = await roomed(null, 'Ben');
+  await b.enter({ how: 'quick' });
+  assert.equal(b.code, a.code);
+  await a.until(() => a.went === 1);
+  noBots(world, a, b);
+  assert.ok(a.roster.list.every((p) => !['Ana', 'Ben'].includes(p.name)));
+  a.send({ t: 'leave' });
+  await b.until(() => world.phase === 'lobby');
+  b.send({ t: 'leave' });
+});
+
+test('the host sets the rules and the server keeps them', async () => {
+  const a = await roomed({ mode: 'mixed', bots: 3, max: 4, bombs: false, powerups: false, weapons: 'fun', goal: 5, minutes: 3, respawn: 1, level: 'hard', name: 'Friday <b>', map: 'arena' }, 'Ana');
+  const world = quick(server.worlds.get(a.code));
+  assert.equal(a.lobby.room.name, 'Friday b');
+  a.send({ t: 'set', room: { bots: 11, max: 999, map: '__proto__', goal: 'x' } });
+  await a.until(() => a.lobby.room.bots === 3);
+  a.send({ t: 'set', room: { bots: 2 } });
+  await a.until(() => a.lobby.room.bots === 2);
+  a.send({ t: 'start' });
+  await a.until(() => a.went === 1);
+  assert.equal(world.members.filter((m) => m.bot).length, 2);
+  assert.equal(world.respawnMs, 1000);
+  assert.ok(a.world.loadout.every((id) => kindOf(id) === 'fun') && a.world.loadout.length === 3);
+  assert.ok(world.members.every((m) => m.loadout.every((id) => kindOf(id) === 'fun')));
+  assert.equal(a.world.endsIn > 170000 && a.world.endsIn <= 180100, true);
+  const [me] = world.people;
+  a.send({ t: 'throw', y: 0, p: 0 });
+  Object.assign(me, { x: world.pickups[0].x, z: world.pickups[0].z, hp: 50 });
+  await wait(200);
+  assert.equal(world.bombs.length, 0);
+  assert.equal(me.bombs, BOMB.max);
+  world.endAt = Date.now();
+  await a.until(() => a.won);
+  a.send({ t: 'lobby' });
+  await a.until(() => a.lobby && world.phase === 'lobby');
+  assert.ok(world.members.every((m) => !m.bot));
+  a.send({ t: 'leave' });
+});
+
+test('public rooms are listed, private ones are not, and the host can be replaced or remove someone', async () => {
+  const a = await roomed({ open: true, name: 'Rude name', bots: 0, mode: 'people' }, 'Ana');
+  const secret = await roomed({ open: false, name: 'Secret' }, 'Sam');
+  const look = await client();
+  look.send({ t: 'rooms' });
+  await look.until(() => look.log.some((m) => m.t === 'rooms'));
+  const { list } = look.log.find((m) => m.t === 'rooms');
+  assert.ok(list.some((r) => r.code === a.code && r.people === 1 && r.bots === 0));
+  assert.ok(!list.some((r) => r.code === secret.code));
+  assert.ok(!JSON.stringify(list).includes('Rude'));
+  const b = await roomed(null, 'Ben');
+  await b.enter({ how: 'join', code: a.code });
+  const c = await roomed(null, 'Cat');
+  await c.enter({ how: 'join', code: a.code });
+  a.send({ t: 'leave' });
+  await b.until(() => b.lobby.host === b.lobby.you);
+  b.send({ t: 'kick', id: c.lobby.you });
+  await c.until(() => c.log.some((m) => m.t === 'error'));
+  await b.until(() => b.lobby.list.length === 1);
+  b.send({ t: 'leave' });
+  secret.send({ t: 'leave' });
+});
+
+test('matches count shots and hits, and levels grow with experience', async () => {
+  const a = await roomed({ bots: 1, goal: 5 }, 'Ana');
+  const world = quick(server.worlds.get(a.code));
+  world.think = () => {};
+  a.send({ t: 'start' });
+  await a.until(() => a.went === 1);
+  const [me, foe] = [world.people[0], world.members.find((m) => m.bot)];
+  Object.assign(me, { x: 28, z: 32, y: 0, past: [] });
+  Object.assign(foe, { x: 28, z: 28, y: 0, safeUntil: 0, hp: 100, past: [] });
+  a.send({ t: 'fire', w: me.loadout[0], y: 0, p: Math.atan2(1.1 - EYE, 4) });
+  a.send({ t: 'reload', w: me.loadout[0] });
+  await a.until(() => me.stats.shots === 1 && a.log.some((m) => m.t === 'reload'));
+  assert.equal(me.stats.hits, 1);
+  assert.ok(me.stats.damage > 0);
+  world.finish(me);
+  await a.until(() => a.won);
+  assert.equal(a.won.list.find((p) => p.name === 'Ana').hits, 1);
+  a.send({ t: 'leave' });
+  assert.equal(levelOf(0), 1);
+  for (const level of [2, 5, 20]) {
+    assert.equal(levelOf(xpFor(level)), level);
+    assert.equal(levelOf(xpFor(level) - 1), level - 1);
+  }
+  assert.deepEqual(roomLoadout(['pulse', 'pump', 'party'], 'classic').slice(0, 1), ['pump']);
+  assert.equal(cleanRoom(null, ['arena']).bots, 3);
 });

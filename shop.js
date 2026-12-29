@@ -61,7 +61,7 @@ export function makeShop(bank, { stripeKey = '', hookSecret = '', address = '', 
   };
 
   const show = (wallet) => ({
-    coins: wallet.coins, owned: wallet.owned, streak: wallet.bonus_day && wallet.bonus_day >= today(Date.now() - 864e5) ? wallet.streak : 0,
+    coins: wallet.coins, xp: wallet.xp ?? 0, owned: wallet.owned, streak: wallet.bonus_day && wallet.bonus_day >= today(Date.now() - 864e5) ? wallet.streak : 0,
     bonusReady: wallet.bonus_day !== today(), leftToday: EARN.dailyCap - (wallet.earned_day === today() ? wallet.earned : 0),
     selling, test: !live, saved: bank.safe,
   });
