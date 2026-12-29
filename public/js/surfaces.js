@@ -1,0 +1,379 @@
+import * as THREE from 'three';
+
+function maker(seed) {
+  let s = seed;
+  return () => {
+    s = (s * 16807) % 2147483647;
+    return s / 2147483647;
+  };
+}
+
+function noise(size, cells, seed) {
+  const random = maker(seed);
+  const grid = Float32Array.from({ length: cells * cells }, random);
+  const out = new Float32Array(size * size);
+  const at = new Int32Array(size);
+  const ease = new Float32Array(size);
+  for (let i = 0; i < size; i += 1) {
+    const v = (i / size) * cells;
+    at[i] = v | 0;
+    const f = v - at[i];
+    ease[i] = f * f * (3 - 2 * f);
+  }
+  for (let y = 0; y < size; y += 1) {
+    const top = at[y] * cells;
+    const low = ((at[y] + 1) % cells) * cells;
+    for (let x = 0; x < size; x += 1) {
+      const next = (at[x] + 1) % cells;
+      const a = grid[top + at[x]] + (grid[top + next] - grid[top + at[x]]) * ease[x];
+      const b = grid[low + at[x]] + (grid[low + next] - grid[low + at[x]]) * ease[x];
+      out[y * size + x] = a + (b - a) * ease[y];
+    }
+  }
+  return out;
+}
+
+function cloud(size, cells, octaves, seed) {
+  const out = new Float32Array(size * size);
+  let weight = 0.5;
+  let total = 0;
+  for (let o = 0; o < octaves && cells << o <= size / 2; o += 1) {
+    const layer = noise(size, cells << o, seed + o * 97);
+    for (let i = 0; i < out.length; i += 1) out[i] += layer[i] * weight;
+    total += weight;
+    weight *= 0.5;
+  }
+  for (let i = 0; i < out.length; i += 1) out[i] /= total;
+  return out;
+}
+
+const clamp = (v, low = 0, high = 1) => Math.min(high, Math.max(low, v));
+const step = (a, b, v) => {
+  const t = clamp((v - a) / (b - a));
+  return t * t * (3 - 2 * t);
+};
+const near = (v, line, wide) => 1 - step(0, wide, Math.abs(v - line));
+const wrap = (v) => Math.min(v, 1 - v);
+
+const RECIPES = {
+  slab: ({ big, fine, grit, veins }) => ({
+    bump: 2.2,
+    at: (i, u, v) => {
+      const joint = Math.max(1 - step(0.002, 0.006, wrap((u * 2) % 1) / 2), 1 - step(0.002, 0.006, wrap((v * 2) % 1) / 2));
+      const crack = near(veins[i], 0.5, 0.009) * step(0.57, 0.66, big[i]);
+      const plate = 0.93 + 0.1 * (((Math.floor(u * 2) * 7 + Math.floor(v * 2) * 3) % 4) / 3);
+      const pit = step(0.72, 0.85, grit[i]);
+      const tone = (0.62 + fine[i] * 0.22 + grit[i] * 0.12) * plate * (1 - joint * 0.55) * (1 - crack * 0.5);
+      return { h: 0.5 + fine[i] * 0.07 + grit[i] * 0.05 - joint * 0.35 - crack * 0.3 - pit * 0.06, c: [tone, tone * 0.985, tone * 0.96], r: 0.72 + grit[i] * 0.2 - fine[i] * 0.08, m: 0, a: 1 - joint * 0.6 - crack * 0.4 };
+    },
+  }),
+  block: ({ fine, grit, veins }) => ({
+    bump: 3,
+    at: (i, u, v) => {
+      const row = Math.floor(v * 4);
+      const x = (u * 2 + (row % 2) * 0.5) % 1;
+      const y = (v * 4) % 1;
+      const gap = Math.max(1 - step(0.004, 0.016, wrap(x) / 2), 1 - step(0.004, 0.016, wrap(y) / 4));
+      const stone = ((Math.floor(u * 2 + (row % 2) * 0.5) * 5 + row * 3) % 7) / 7;
+      const chip = step(0.62, 0.74, fine[i]) * (1 - step(0.02, 0.09, Math.min(wrap(x) / 2, wrap(y) / 4)));
+      const vein = near(veins[i], 0.5, 0.02) * 0.2;
+      const tone = (0.68 + stone * 0.12 + fine[i] * 0.2 + grit[i] * 0.08) * (1 - gap * 0.5) * (1 - vein);
+      return { h: 0.5 + fine[i] * 0.14 + grit[i] * 0.05 - gap * 0.4 - chip * 0.25, c: [tone, tone * 0.97, tone * 0.93], r: 0.82 + grit[i] * 0.14, m: 0, a: 1 - gap * 0.65 - chip * 0.2 };
+    },
+  }),
+  panel: ({ fine, grit, veins, streak }) => ({
+    bump: 2.4,
+    at: (i, u, v) => {
+      const y = (v * 2) % 1;
+      const seam = Math.max(1 - step(0.003, 0.009, wrap(u)), 1 - step(0.003, 0.009, wrap(y) / 2));
+      const lip = Math.max(near(wrap(u), 0.02, 0.01), near(wrap(y) / 2, 0.02, 0.01)) * 0.35;
+      const bx = wrap((u * 4 + 0.5) % 1) / 4;
+      const nearSeam = Math.abs(wrap(y) / 2 - 0.045);
+      const bolt = 1 - step(0.006, 0.011, Math.hypot(0.125 - bx, nearSeam));
+      const scratch = near(veins[i], 0.5, 0.006) * step(0.5, 0.7, grit[i]);
+      const worn = step(0.6, 0.72, fine[i]) * (1 - step(0.01, 0.07, Math.min(wrap(u), wrap(y) / 2)));
+      const dirt = step(0.45, 0.8, streak[i]) * 0.28;
+      const bare = Math.max(worn, scratch * 0.7);
+      const tone = (0.8 + fine[i] * 0.12) * (1 - seam * 0.6) * (1 - dirt);
+      return { h: 0.5 - seam * 0.45 + lip * 0.3 + bolt * 0.35 - bare * 0.05 + fine[i] * 0.02, c: [tone, tone, tone].map((t) => t * (1 - bare) + 0.62 * bare), r: 0.42 + fine[i] * 0.16 + dirt * 0.9 - bare * 0.1, m: 0.25 + bare * 0.65, a: 1 - seam * 0.6 };
+    },
+  }),
+  container: ({ fine, grit, veins, streak }) => ({
+    bump: 5,
+    at: (i, u, v) => {
+      const p = (u * 8) % 1;
+      const rib = step(0.08, 0.22, p) * (1 - step(0.58, 0.72, p));
+      const railing = Math.max(1 - step(0.045, 0.06, v), step(0.94, 0.955, v));
+      const rust = step(0.6, 0.78, fine[i] + (1 - step(0, 0.22, v)) * 0.16 + railing * 0.05);
+      const scratch = near(veins[i], 0.5, 0.007) * step(0.55, 0.7, grit[i]);
+      const dirt = step(0.42, 0.85, streak[i]) * 0.34 + (1 - step(0, 0.3, v)) * 0.12;
+      const tone = (0.84 + fine[i] * 0.14) * (1 - dirt) * (0.86 + rib * 0.14);
+      const h = railing ? Math.max(rib, railing) : rib;
+      return { h: h * 0.5 + fine[i] * 0.02 - rust * 0.03 + grit[i] * 0.01, c: [tone * (1 - rust) + 0.36 * rust, tone * (1 - rust) + 0.17 * rust, tone * (1 - rust) + 0.09 * rust].map((t) => t + scratch * 0.12), r: 0.46 + fine[i] * 0.14 + rust * 0.4 + dirt * 0.3, m: 0.15 * (1 - rust), a: 0.72 + h * 0.28, bare: rust };
+    },
+  }),
+  crate: ({ fine, grit, veins, streak }) => ({
+    bump: 3.4,
+    at: (i, u, v) => {
+      const edge = Math.min(wrap(u), wrap(v));
+      const frame = 1 - step(0.095, 0.11, edge);
+      const brace = 1 - step(0.05, 0.062, Math.abs(u - v) / 1.414);
+      const top = Math.max(frame, brace);
+      const plank = 1 - step(0.004, 0.012, wrap((v * 6) % 1) / 6);
+      const corner = 1 - step(0.1, 0.105, Math.max(wrap(u), wrap(v)));
+      const bolt = 1 - step(0.012, 0.018, Math.hypot(wrap(u) - 0.052, wrap(v) - 0.052));
+      const grain = 0.82 + streak[i] * 0.2 + fine[i] * 0.1;
+      const gap = Math.max(plank * (1 - top), near(edge, 0.102, 0.008) * (1 - brace) * 0.8);
+      const wear = step(0.62, 0.75, grit[i] * 0.5 + fine[i] * 0.5);
+      const wood = [0.92 * grain, 0.78 * grain, 0.6 * grain].map((t) => t * (1 - gap * 0.7) * (0.82 + top * 0.18) + wear * 0.05);
+      const steel = 0.42 + fine[i] * 0.14;
+      return { h: 0.2 + top * 0.4 + corner * 0.12 + bolt * 0.12 - gap * 0.2 + (streak[i] - 0.5) * 0.06 + near(veins[i], 0.5, 0.01) * -0.03, c: corner ? wood.map((t) => t * (1 - corner) + steel * corner) : wood, r: 0.74 + grit[i] * 0.14 - corner * 0.34, m: corner * 0.85, a: 1 - gap * 0.6 };
+    },
+  }),
+  worn: ({ fine, grit, veins, streak }) => ({
+    bump: 0.8,
+    at: (i) => {
+      const scratch = near(veins[i], 0.5, 0.005) * step(0.45, 0.65, grit[i]) + near(streak[i], 0.5, 0.008) * step(0.6, 0.75, fine[i]);
+      return { h: 0.5 - scratch * 0.12 + fine[i] * 0.02, c: [1, 1, 1], r: 0.62 + fine[i] * 0.5 + scratch * 0.35, m: 1, a: 1 };
+    },
+  }),
+};
+
+const cache = new Map();
+
+export function surface(name, size, anisotropy) {
+  const key = `${name}${size}`;
+  if (cache.has(key)) return cache.get(key);
+  const seed = 100 + Object.keys(RECIPES).indexOf(name) * 1000;
+  const streakBase = noise(size, 64, seed + 7);
+  const slow = cloud(size, 4, 3, seed + 8);
+  const across = name === 'crate' || name === 'worn';
+  const streak = new Float32Array(size * size);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const line = across ? streakBase[((y) * size) + ((x >> 5) % size)] : streakBase[(((y >> 5) % size) * size) + x];
+      streak[y * size + x] = line * 0.55 + slow[y * size + x] * 0.45;
+    }
+  }
+  const layers = { big: cloud(size, 3, 4, seed + 1), fine: cloud(size, 8, 5, seed + 2), grit: noise(size, size / 2, seed + 3), veins: cloud(size, 5, 4, seed + 4), streak };
+  const { bump, at } = RECIPES[name](layers);
+  const height = new Float32Array(size * size);
+  const color = new Uint8Array(size * size * 4);
+  const packed = new Uint8Array(size * size * 4);
+  const normal = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const i = y * size + x;
+      const p = at(i, (x + 0.5) / size, (y + 0.5) / size);
+      height[i] = p.h;
+      for (let k = 0; k < 3; k += 1) color[i * 4 + k] = clamp(p.c[k]) * 255;
+      color[i * 4 + 3] = clamp(1 - (p.bare ?? 0)) * 255;
+      packed[i * 4] = clamp(p.a) * 255;
+      packed[i * 4 + 1] = clamp(p.r) * 255;
+      packed[i * 4 + 2] = clamp(p.m) * 255;
+      packed[i * 4 + 3] = clamp(layers.big[i] * 1.6 - 0.3) * 255;
+    }
+  }
+  const strength = bump * (size / 256);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const i = y * size + x;
+      const dx = (height[y * size + ((x + 1) % size)] - height[y * size + ((x + size - 1) % size)]) * strength;
+      const dy = (height[((y + 1) % size) * size + x] - height[((y + size - 1) % size) * size + x]) * strength;
+      const length = Math.hypot(dx, dy, 1);
+      normal[i * 4] = (0.5 - (dx / length) * 0.5) * 255;
+      normal[i * 4 + 1] = (0.5 - (dy / length) * 0.5) * 255;
+      normal[i * 4 + 2] = (0.5 + 0.5 / length) * 255;
+      normal[i * 4 + 3] = 255;
+    }
+  }
+  const texture = (data, space = THREE.NoColorSpace) => {
+    const map = new THREE.DataTexture(data, size, size);
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.magFilter = THREE.LinearFilter;
+    map.minFilter = THREE.LinearMipmapLinearFilter;
+    map.generateMipmaps = true;
+    map.anisotropy = anisotropy;
+    map.colorSpace = space;
+    map.needsUpdate = true;
+    return map;
+  };
+  const made = { color: texture(color, THREE.SRGBColorSpace), packed: texture(packed), normal: texture(normal) };
+  cache.set(key, made);
+  return made;
+}
+
+export class Shape {
+  constructor() {
+    Object.assign(this, { position: [], normal: [], uv: [], color: [], lift: [], index: [] });
+    this.tint = new THREE.Color();
+  }
+
+  point(x, y, z, nx, ny, nz, u, v, lift = 9) {
+    this.position.push(x, y, z);
+    this.normal.push(nx, ny, nz);
+    this.uv.push(u, v);
+    this.color.push(this.tint.r, this.tint.g, this.tint.b);
+    this.lift.push(lift);
+    return this.position.length / 3 - 1;
+  }
+
+  box({ x, y, z, w, h, d, bevel = 0.03, tint = 0xffffff, uv = 'world', tile = 2, power = 1, turn = 0 }) {
+    this.tint.set(tint).multiplyScalar(power);
+    const half = [w / 2, h / 2, d / 2];
+    const b = Math.min(bevel, ...half.map((v) => v * 0.45));
+    const middle = [x, y + h / 2, z];
+    const long = w > d;
+    const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+    const ids = {};
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+      const signs = [sx, sy, sz];
+      ids[signs] = [0, 1, 2].map((axis) => {
+        const p = signs.map((s, k) => s * (k === axis ? half[k] : half[k] - b));
+        const n = [0, 0, 0];
+        n[axis] = signs[axis];
+        const world = p.map((v, k) => v + middle[k]);
+        let u;
+        let v;
+        if (uv === 'world') [u, v] = axis === 0 ? [world[2] / tile, world[1] / tile] : axis === 1 ? [world[0] / tile, world[2] / tile] : [world[0] / tile, world[1] / tile];
+        else if (uv === 'face') [u, v] = axis === 0 ? [p[2] / d + 0.5, p[1] / h + 0.5] : axis === 1 ? [p[0] / w + 0.5, p[2] / d + 0.5] : [p[0] / w + 0.5, p[1] / h + 0.5];
+        else [u, v] = axis === 1 ? (long ? [p[0] / 2, p[2] / d + 0.5] : [p[2] / 2, p[0] / w + 0.5]) : [(axis === 0 ? p[2] : p[0]) / 2, p[1] / h + 0.5];
+        return this.point(middle[0] + p[0] * cos + p[2] * sin, world[1], middle[2] - p[0] * sin + p[2] * cos, n[0] * cos + n[2] * sin, n[1], -n[0] * sin + n[2] * cos, u, v, p[1] + half[1] + (y > 0.3 ? 1 : 0));
+      });
+    }
+    const face = (list, out) => {
+      const [p, q, r] = list.map((i) => new THREE.Vector3().fromArray(this.position, i * 3));
+      const flip = q.clone().sub(p).cross(r.clone().sub(p)).dot(out) < 0;
+      const ring = flip ? [...list].reverse() : list;
+      for (let i = 1; i < ring.length - 1; i += 1) this.index.push(ring[0], ring[i], ring[i + 1]);
+    };
+    const facing = (v) => new THREE.Vector3(v[0] * cos + v[2] * sin, v[1], -v[0] * sin + v[2] * cos);
+    const S = [-1, 1];
+    for (let axis = 0; axis < 3; axis += 1) {
+      const [k, l] = [0, 1, 2].filter((v) => v !== axis);
+      for (const s of S) {
+        const corner = (a, c) => { const g = []; g[axis] = s; g[k] = a; g[l] = c; return ids[g][axis]; };
+        const out = [0, 0, 0];
+        out[axis] = s;
+        face([corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)], facing(out));
+      }
+      for (const a of S) for (const c of S) {
+        const at = (e) => { const g = []; g[axis] = e; g[k] = a; g[l] = c; return ids[g]; };
+        const out = [0, 0, 0];
+        out[k] = a;
+        out[l] = c;
+        face([at(-1)[k], at(1)[k], at(1)[l], at(-1)[l]], facing(out));
+      }
+    }
+    for (const sx of S) for (const sy of S) for (const sz of S) face(ids[[sx, sy, sz]], facing([sx, sy, sz]));
+    return this;
+  }
+
+  add(source, matrix = new THREE.Matrix4(), tint = 0xffffff, power = 1, lift = 9) {
+    this.tint.set(tint).multiplyScalar(power);
+    const { position, normal, uv } = source.attributes;
+    const turn = new THREE.Matrix3().getNormalMatrix(matrix);
+    const p = new THREE.Vector3();
+    const n = new THREE.Vector3();
+    const base = this.position.length / 3;
+    for (let i = 0; i < position.count; i += 1) {
+      p.fromBufferAttribute(position, i).applyMatrix4(matrix);
+      n.fromBufferAttribute(normal, i).applyMatrix3(turn).normalize();
+      this.point(p.x, p.y, p.z, n.x, n.y, n.z, uv ? uv.getX(i) : 0, uv ? uv.getY(i) : 0, lift);
+    }
+    const mirrored = matrix.determinant() < 0;
+    const count = source.index ? source.index.count : position.count;
+    for (let i = 0; i < count; i += 3) {
+      const [a, b, c] = [0, 1, 2].map((k) => base + (source.index ? source.index.getX(i + k) : i + k));
+      this.index.push(a, mirrored ? c : b, mirrored ? b : c);
+    }
+    return this;
+  }
+
+  get empty() {
+    return !this.index.length;
+  }
+
+  build() {
+    const geometry = new THREE.BufferGeometry();
+    const set = (name, list, size) => geometry.setAttribute(name, new THREE.Float32BufferAttribute(list, size));
+    set('position', this.position, 3);
+    set('normal', this.normal, 3);
+    set('uv', this.uv, 2);
+    set('color', this.color, 3);
+    set('lift', this.lift, 1);
+    geometry.setIndex(this.index);
+    return geometry;
+  }
+}
+
+export const AIR = /* glsl */`
+  uniform vec3 airColor;
+  uniform vec3 airGlow;
+  uniform vec3 sunWay;
+  uniform vec3 airShape;
+  vec3 throughAir(vec3 color, vec3 spot) {
+    vec3 ray = spot - cameraPosition;
+    float far = length(ray);
+    ray /= max(far, 0.001);
+    float thick = exp(-max(0.0, min(spot.y, cameraPosition.y)) * airShape.z);
+    float amount = (1.0 - exp(-max(0.0, far - airShape.x) * airShape.y)) * mix(0.55, 1.0, thick);
+    float glow = pow(max(0.0, dot(ray, sunWay)), 6.0);
+    return mix(color, airColor + airGlow * glow, clamp(amount, 0.0, 1.0));
+  }`;
+
+export function dress(material, shared, { ground = false, wet = 0, lights = true } = {}) {
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, shared);
+    shader.uniforms.wetness = { value: wet };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float lift;\nvarying float vLift;\nvarying vec3 vSpot;\nvarying vec3 vFace;')
+      .replace('#include <project_vertex>', `#include <project_vertex>
+        vLift = lift;
+        vSpot = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vFace = normalize(mat3(modelMatrix) * objectNormal);`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform sampler2D bakedLight;
+        uniform sampler2D bakedShade;
+        uniform float bakedSize;
+        uniform float wetness;
+        varying float vLift;
+        varying vec3 vSpot;
+        varying vec3 vFace;
+        float puddle = 0.0;
+        ${AIR}`)
+      .replace('#include <map_fragment>', `
+        vec4 paint = texture2D(map, vMapUv);
+        float macro = texture2D(roughnessMap, vSpot.xz * 0.037 + vSpot.y * 0.021).a;
+        float patches = texture2D(roughnessMap, vSpot.zx * 0.113 + 0.37).a;
+        ${ground ? `
+        vec3 again = texture2D(map, vMapUv * 0.37 + 0.21).rgb;
+        paint.rgb = mix(paint.rgb, paint.rgb * again * 1.55, 0.6);
+        float ways = smoothstep(0.7, 0.86, macro * 0.72 + patches * 0.42);
+        puddle = ways * wetness;
+        paint.rgb *= mix(1.0, 0.45, puddle) * mix(1.0, 0.8, wetness * 0.6);` : ''}
+        diffuseColor.rgb *= paint.rgb * mix(0.74, 1.16, macro) * mix(0.92, 1.06, patches);`)
+      .replace('#include <color_fragment>', 'diffuseColor.rgb *= mix(vec3(1.0), vColor.rgb, clamp(paint.a, 0.0, 1.0));')
+      .replace('#include <roughnessmap_fragment>', `
+        vec4 packedMap = texture2D(roughnessMap, vRoughnessMapUv);
+        float roughnessFactor = clamp(roughness * packedMap.g * mix(0.86, 1.12, patches), 0.05, 1.0);
+        roughnessFactor = mix(roughnessFactor, 0.06, puddle);`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        normal = normalize(mix(normal, normalize(vNormal), puddle * 0.96));`)
+      .replace('#include <aomap_fragment>', `
+        vec2 floorAt = vSpot.xz / bakedSize + 0.5;
+        float shade = packedMap.r;
+        ${ground ? 'shade *= texture2D(bakedShade, floorAt).r;' : 'shade *= mix(0.5, 1.0, smoothstep(-0.05, 0.85, vLift));'}
+        reflectedLight.indirectDiffuse *= shade;
+        reflectedLight.indirectSpecular *= mix(shade, 1.0, 0.3);
+        reflectedLight.directDiffuse *= mix(1.0, shade, 0.35);
+        ${lights ? `
+        vec3 spill = texture2D(bakedLight, ${ground ? 'floorAt' : '(vSpot.xz + vFace.xz * 0.9) / bakedSize + 0.5'}).rgb;
+        spill *= spill * ${ground ? '3.2' : '2.6 * exp(-max(0.0, vSpot.y) * 0.55) * (0.65 + 0.35 * max(0.0, -vFace.y + 0.4))'};
+        reflectedLight.indirectDiffuse += spill * diffuseColor.rgb;` : ''}`)
+      .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.rgb = throughAir(gl_FragColor.rgb, vSpot);');
+  };
+  material.customProgramCacheKey = () => `dress${ground}${lights}${wet > 0}`;
+  return material;
+}

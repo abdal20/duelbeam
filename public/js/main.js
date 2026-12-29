@@ -5,7 +5,8 @@ import {
 import qrcode from '/vendor/qr/qrcode.mjs';
 import { drawArmor } from './armor.js';
 import { zoneAt } from './hitbox.js';
-import { unlockAudio, play, buzz } from './audio.js';
+import { unlockAudio, play, buzz, listen, setVolume, ambience } from './audio.js';
+import { PRESETS, settings, setSetting } from './quality.js';
 import { native, server } from './config.js';
 import { Net } from './net.js';
 import { Vision } from './vision.js';
@@ -190,6 +191,7 @@ async function enterDuel(first) {
 function leaveWorld() {
   world?.dispose();
   world = null;
+  ambience(null);
   moving = looking = null;
   $('knob').style.transform = '';
   $('feed').replaceChildren();
@@ -276,14 +278,19 @@ function openArena() {
       if (kind === 'mega') banner('Mega power', 'Full health, shield and boost', 1500);
       else showHit(kind === 'heal' ? '+40 health' : '+50 boost');
     },
-    jumped: () => play('jump'),
-    landed: () => play('land', 0.7),
+    mapped: (map) => ambience(map.id),
+    stepped: (kind, loud, at) => play(`step-${kind}`, loud, at ?? 'room'),
+    jumped: () => play('jump', 0.7),
+    landed: (kind) => {
+      play('land', 0.7);
+      play(`step-${kind}`, 1, 'room');
+    },
     launched: () => {
       play('launch');
       buzz(30);
     },
-    blast: (loud, far) => {
-      play('blast', loud);
+    blast: (loud, far, at) => {
+      play('blast', loud, at);
       if (far < 9) buzz(90);
     },
     warped: () => {
@@ -299,7 +306,7 @@ function openArena() {
       }
     },
     dealt: (msg) => showHit(msg.absorbed === msg.damage ? 'Shield' : `${msg.damage}`, msg.zone),
-    heard: (id, loud) => play(id, loud),
+    heard: (id, loud, at) => play(id, loud, at),
     over: (mine) => {
       play('over', mine ? 1 : 0.4);
       if (mine) me.overUntil = performance.now() + OVER_MS;
@@ -597,7 +604,7 @@ function fire(fromBurst = false) {
   me.ammo[id] -= 1;
   const target = aimedZone(weapon.assist);
   scene.shoot(!!target);
-  play(id);
+  play(id, 1, mode === 'world' ? 'room' : null);
   buzz(12);
   streak = target ? streak + 1 : 0;
   if (target) {
@@ -606,6 +613,7 @@ function fire(fromBurst = false) {
   }
   if (mode === 'world') {
     net.send({ t: 'fire', w: id, ...world.shot() });
+    world.fired(id);
   } else if (mode === 'duel') {
     net.send({ t: 'fire', w: id, z: target?.zone ?? null, n: target?.near ?? 0 });
   } else if (target?.pickup) {
@@ -982,7 +990,10 @@ function frame(now) {
     fire(true);
   } else if (me.held && WEAPONS[scene.weapon].auto) fire();
   solo?.update(dt);
-  world?.update(now, dt, (msg) => net.send(msg));
+  if (world) {
+    world.update(now, dt, (msg) => net.send(msg));
+    listen(scene.camera);
+  }
   if (mode === 'duel') vision.sample(now);
   vision.learning = mode === 'duel' && duel?.phase === 'live';
   if (debug) drawDebug();
@@ -1120,6 +1131,42 @@ press('motion', () => {
   feed(world.motion ? 'Turn your phone to aim' : 'Drag to aim');
 });
 
+function showSettings() {
+  const { choice, level, learned } = scene.quality;
+  for (const button of $('levels').children) button.setAttribute('aria-pressed', button.dataset.level === choice);
+  note('levelNote', choice === 'auto' ? `Auto is using ${PRESETS[world ? level : learned].name} on this device.` : 'Pick Auto if the world feels slow or your phone gets warm.');
+  for (const input of document.querySelectorAll('#settings input')) {
+    input.value = settings[input.name];
+    input.nextElementSibling.textContent = input.name === 'fov' ? `${settings.fov}°` : `${settings[input.name]}%`;
+  }
+}
+for (const level of ['auto', ...Object.keys(PRESETS)]) {
+  const button = Object.assign(document.createElement('button'), { type: 'button', textContent: PRESETS[level]?.name ?? 'Auto' });
+  button.dataset.level = level;
+  button.onclick = () => {
+    scene.quality.choose(level);
+    world?.restyle();
+    showSettings();
+  };
+  $('levels').append(button);
+}
+document.querySelectorAll('#settings input').forEach((input) => {
+  input.oninput = () => {
+    setSetting(input.name, Number(input.value));
+    if (input.name === 'volume' || input.name === 'ambience') setVolume();
+    if (input.name === 'fov') scene.setZoom(scene.zoom);
+    showSettings();
+  };
+});
+const openSettings = () => {
+  unlockAudio();
+  release();
+  showSettings();
+  $('settings').hidden = false;
+};
+$('settingsOpen').onclick = $('tune').onclick = openSettings;
+$('settingsClose').onclick = () => { $('settings').hidden = true; };
+
 const STICK = 46;
 const steer = (event) => {
   const area = $('stick').getBoundingClientRect();
@@ -1151,7 +1198,7 @@ $('hud').addEventListener('pointerdown', (event) => {
 });
 window.addEventListener('pointermove', (event) => {
   if (!world || looking?.id !== event.pointerId) return;
-  const speed = 0.0062 / vision.zoom;
+  const speed = (0.0062 * settings.look) / 100 / vision.zoom;
   world.look((event.clientX - looking.x) * speed, (event.clientY - looking.y) * speed);
   looking.x = event.clientX;
   looking.y = event.clientY;

@@ -1,9 +1,33 @@
 import { native } from './config.js';
+import { settings } from './quality.js';
 
 let ctx;
 let out;
 let noise;
 let level = 1;
+let vary = 1;
+let bus;
+let master;
+let wet;
+let room;
+let mood;
+let backdrop = null;
+const ear = { x: 0, y: 0, z: 0 };
+
+function echo(seconds, dark) {
+  const length = Math.floor(ctx.sampleRate * seconds);
+  const buffer = ctx.createBuffer(2, length, ctx.sampleRate);
+  for (let c = 0; c < 2; c += 1) {
+    const data = buffer.getChannelData(c);
+    let smooth = 0;
+    for (let i = 0; i < length; i += 1) {
+      const t = i / length;
+      smooth += ((Math.random() * 2 - 1) - smooth) * (1 - dark * (0.4 + t * 0.55));
+      data[i] = smooth * (1 - t) ** 3.2 * (i < ctx.sampleRate * 0.012 ? 0.2 : 1);
+    }
+  }
+  return buffer;
+}
 
 export function unlockAudio() {
   if (!ctx) {
@@ -11,14 +35,139 @@ export function unlockAudio() {
     if (!Ctx) return;
     ctx = new Ctx();
     const limiter = ctx.createDynamicsCompressor();
+    master = ctx.createGain();
+    master.connect(limiter).connect(ctx.destination);
     out = ctx.createGain();
     out.gain.value = 0.5;
-    out.connect(limiter).connect(ctx.destination);
+    out.connect(master);
+    bus = out;
+    wet = ctx.createGain();
+    wet.gain.value = 0;
+    room = ctx.createConvolver();
+    wet.connect(room).connect(out);
+    mood = ctx.createGain();
+    mood.connect(master);
+    setVolume();
     noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
     const data = noise.getChannelData(0);
     for (let i = 0; i < data.length; i += 1) data[i] = Math.random() * 2 - 1;
   }
   ctx.resume();
+  if (backdrop && !backdrop.nodes) ambience(backdrop.id);
+}
+
+export function setVolume() {
+  if (!ctx) return;
+  master.gain.value = (settings.volume / 100) ** 1.5;
+  mood.gain.value = (settings.ambience / 100) * 0.5;
+}
+
+export function listen(camera) {
+  Object.assign(ear, camera.position);
+  if (!ctx) return;
+  const { listener } = ctx;
+  const m = camera.matrixWorld.elements;
+  const [f, u, p] = [[-m[8], -m[9], -m[10]], [m[4], m[5], m[6]], [m[12], m[13], m[14]]];
+  if (listener.positionX) {
+    ['X', 'Y', 'Z'].forEach((axis, i) => {
+      listener[`position${axis}`].value = p[i];
+      listener[`forward${axis}`].value = f[i];
+      listener[`up${axis}`].value = u[i];
+    });
+  } else {
+    listener.setPosition(...p);
+    listener.setOrientation(...f, ...u);
+  }
+}
+
+function placeAt(at) {
+  const gain = ctx.createGain();
+  if (at === 'room') {
+    gain.connect(out);
+    gain.connect(wet);
+    return gain;
+  }
+  const far = Math.hypot(at[0] - ear.x, at[1] - ear.y, at[2] - ear.z);
+  const dull = ctx.createBiquadFilter();
+  dull.type = 'lowpass';
+  dull.frequency.value = Math.max(900, 19000 * Math.exp(-far / 16));
+  const panner = ctx.createPanner();
+  panner.panningModel = 'HRTF';
+  panner.rolloffFactor = 0;
+  if (panner.positionX) [panner.positionX.value, panner.positionY.value, panner.positionZ.value] = at;
+  else panner.setPosition(...at);
+  gain.connect(dull).connect(panner).connect(out);
+  const send = ctx.createGain();
+  send.gain.value = Math.min(1.6, 0.6 + far / 25);
+  dull.connect(send).connect(wet);
+  return gain;
+}
+
+export function ambience(id) {
+  backdrop?.stop?.();
+  backdrop = id ? { id } : null;
+  if (!ctx || !id) return;
+  const harbor = id === 'harbor';
+  room.buffer = harbor ? echo(1.5, 0.55) : echo(0.9, 0.7);
+  wet.gain.value = harbor ? 0.5 : 0.3;
+  const nodes = [];
+  const bed = ctx.createGain();
+  bed.gain.setValueAtTime(0, ctx.currentTime);
+  bed.gain.linearRampToValueAtTime(1, ctx.currentTime + 2);
+  bed.connect(mood);
+  const hiss = (kind, frequency, q, volume, rate, depth) => {
+    const src = ctx.createBufferSource();
+    src.buffer = noise;
+    src.loop = true;
+    src.playbackRate.value = 0.5 + Math.random() * 0.2;
+    const filter = Object.assign(ctx.createBiquadFilter(), { type: kind });
+    filter.frequency.value = frequency;
+    filter.Q.value = q;
+    const gain = ctx.createGain();
+    gain.gain.value = volume;
+    const slow = ctx.createOscillator();
+    slow.frequency.value = rate;
+    const amount = ctx.createGain();
+    amount.gain.value = volume * depth;
+    slow.connect(amount).connect(gain.gain);
+    src.connect(filter).connect(gain).connect(bed);
+    src.start();
+    slow.start();
+    nodes.push(src, slow);
+  };
+  const hum = (frequency, volume) => {
+    const osc = ctx.createOscillator();
+    osc.frequency.value = frequency;
+    const gain = ctx.createGain();
+    gain.gain.value = volume;
+    osc.connect(gain).connect(bed);
+    osc.start();
+    nodes.push(osc);
+  };
+  if (harbor) {
+    hiss('lowpass', 420, 0.4, 0.5, 0.11, 0.6);
+    hiss('bandpass', 1500, 0.5, 0.09, 0.17, 0.9);
+    hum(50, 0.09);
+    hum(100.4, 0.035);
+  } else {
+    hiss('bandpass', 360, 0.8, 0.45, 0.07, 0.7);
+    hiss('bandpass', 1100, 1.6, 0.07, 0.13, 0.9);
+  }
+  const far = () => {
+    const a = Math.random() * 7;
+    const at = [ear.x + Math.cos(a) * 45, 4, ear.z + Math.sin(a) * 45];
+    if (ctx.state === 'running') play(harbor ? (Math.random() > 0.4 ? 'bell' : 'horn') : 'gust', 0.35 * (settings.ambience / 100), at);
+  };
+  const timer = setInterval(far, 13000);
+  backdrop = {
+    id, nodes,
+    stop: () => {
+      clearInterval(timer);
+      bed.gain.cancelScheduledValues(ctx.currentTime);
+      bed.gain.setTargetAtTime(0, ctx.currentTime, 0.2);
+      nodes.forEach((node) => node.stop(ctx.currentTime + 1));
+    },
+  };
 }
 
 function tone(type, from, to, time, volume = 0.4, delay = 0) {
@@ -27,11 +176,11 @@ function tone(type, from, to, time, volume = 0.4, delay = 0) {
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
   osc.type = type;
-  osc.frequency.setValueAtTime(from, at);
-  osc.frequency.exponentialRampToValueAtTime(to, at + time);
+  osc.frequency.setValueAtTime(from * vary, at);
+  osc.frequency.exponentialRampToValueAtTime(to * vary, at + time);
   gain.gain.setValueAtTime(volume * level, at);
   gain.gain.exponentialRampToValueAtTime(0.001, at + time);
-  osc.connect(gain).connect(out);
+  osc.connect(gain).connect(bus);
   osc.start(at);
   osc.stop(at + time);
 }
@@ -44,11 +193,11 @@ function burst(frequency, time, volume = 0.4, delay = 0) {
   const gain = ctx.createGain();
   src.buffer = noise;
   filter.type = 'bandpass';
-  filter.frequency.setValueAtTime(frequency, at);
-  filter.frequency.exponentialRampToValueAtTime(frequency / 4, at + time);
+  filter.frequency.setValueAtTime(frequency * vary, at);
+  filter.frequency.exponentialRampToValueAtTime((frequency * vary) / 4, at + time);
   gain.gain.setValueAtTime(volume * level, at);
   gain.gain.exponentialRampToValueAtTime(0.001, at + time);
-  src.connect(filter).connect(gain).connect(out);
+  src.connect(filter).connect(gain).connect(bus);
   src.start(at, Math.random() * 0.5, time);
 }
 
@@ -81,6 +230,17 @@ const SOUNDS = {
   chill: () => tone('sine', 3000, 1200, 0.35, 0.25),
   throw: () => { burst(1400, 0.14, 0.35); tone('sine', 420, 760, 0.12, 0.2); },
   blast: () => { burst(700, 0.7, 1.3); burst(240, 0.9, 1); tone('sine', 150, 26, 0.7, 1.1); tone('sawtooth', 420, 40, 0.3, 0.35); },
+  'step-stone': () => { burst(420, 0.07, 0.5); burst(2600, 0.03, 0.1, 0.012); },
+  'step-metal': () => { burst(700, 0.06, 0.4); tone('triangle', 340, 210, 0.09, 0.16); tone('sine', 910, 860, 0.12, 0.05); },
+  'step-wood': () => { burst(300, 0.07, 0.5); tone('sine', 170, 95, 0.07, 0.35); },
+  'hit-stone': () => { burst(1500, 0.07, 0.6); burst(4200, 0.05, 0.25, 0.02); },
+  'hit-metal': () => { burst(3600, 0.04, 0.5); tone('triangle', 1900, 1750, 0.22, 0.22); tone('sine', 3130, 3000, 0.3, 0.1); },
+  'hit-wood': () => { burst(800, 0.06, 0.7); tone('sine', 260, 120, 0.07, 0.4); },
+  knock: () => { burst(900, 0.05, 0.6); tone('sine', 230, 130, 0.07, 0.5); },
+  down: () => { tone('sawtooth', 620, 45, 0.7, 0.35); burst(1800, 0.25, 0.6); burst(500, 0.4, 0.5, 0.12); },
+  bell: () => { tone('sine', 523, 520, 2.4, 0.4); tone('sine', 1409, 1400, 1.4, 0.14); },
+  horn: () => { tone('sawtooth', 87, 86, 2.2, 0.35); tone('triangle', 130, 129, 2.2, 0.4); },
+  gust: () => burst(500, 2.5, 0.5),
   jump: () => tone('sine', 260, 520, 0.14, 0.3),
   launch: () => { tone('sine', 180, 1300, 0.45, 0.5); burst(900, 0.3, 0.35); },
   land: () => { tone('sine', 130, 50, 0.12, 0.5); burst(500, 0.08, 0.3); },
@@ -105,10 +265,14 @@ const SOUNDS = {
   lose: () => [440, 370, 294].forEach((f, i) => tone('square', f, f * 0.95, 0.3, 0.2, i * 0.17)),
 };
 
-export function play(name, loud = 1) {
+export function play(name, loud = 1, at = null) {
+  if (!ctx || !SOUNDS[name] || loud < 0.005) return;
   level = loud;
-  SOUNDS[name]?.();
-  level = 1;
+  vary = at ? 0.94 + Math.random() * 0.12 : 1;
+  bus = at ? placeAt(at) : out;
+  SOUNDS[name]();
+  bus = out;
+  level = vary = 1;
 }
 export function buzz(ms) {
   if (native) window.Capacitor.nativePromise?.('Haptics', 'impact', { style: ms > 60 ? 'HEAVY' : ms > 20 ? 'MEDIUM' : 'LIGHT' })?.catch?.(() => {});

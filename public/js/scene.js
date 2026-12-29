@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { WEAPONS, FINISHES } from './rules.js';
+import { Quality, settings } from './quality.js';
+import { surface, Shape } from './surfaces.js';
+import { Post } from './post.js';
 
 const CORAL = 0xff5a47;
 const SKY = 0x7fd4ff;
@@ -441,12 +444,50 @@ export class Sparks {
   }
 }
 
+function fuse(group, keep = []) {
+  const shapes = new Map();
+  const local = new THREE.Matrix4();
+  const each = new THREE.Matrix4();
+  group.updateMatrixWorld(true);
+  const home = group.matrixWorld.clone().invert();
+  const gather = (node) => {
+    if (keep.includes(node) || node.isSprite) return;
+    if (node.isMesh) {
+      if (!shapes.has(node.material)) shapes.set(node.material, new Shape());
+      const shape = shapes.get(node.material);
+      local.multiplyMatrices(home, node.matrixWorld);
+      if (node.isInstancedMesh) {
+        for (let i = 0; i < node.count; i += 1) {
+          node.getMatrixAt(i, each);
+          shape.add(node.geometry, each.premultiply(local));
+        }
+        node.dispose();
+      } else shape.add(node.geometry, local);
+      node.geometry.dispose();
+    }
+    node.children.forEach(gather);
+  };
+  group.children.forEach(gather);
+  [...group.children].forEach((child) => { if (!keep.includes(child) && !child.isSprite) child.removeFromParent(); });
+  for (const [material, shape] of shapes) {
+    const geometry = shape.build();
+    geometry.deleteAttribute('color');
+    geometry.deleteAttribute('lift');
+    group.add(new THREE.Mesh(geometry, material));
+  }
+}
+
 export class Scene {
   constructor(canvas) {
     this.renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'high-performance' });
     this.renderer.autoClear = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.quality = new Quality(this.renderer.getContext());
+    this.sway = { x: 0, y: 0, yaw: 0, pitch: 0, roll: 0 };
+    this.lights = [];
     this.world = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(FOV, 1, 0.05, 60);
     this.hand = new THREE.Scene();
@@ -454,6 +495,7 @@ export class Scene {
     const maker = new THREE.PMREMGenerator(this.renderer);
     const room = new RoomEnvironment();
     const environment = maker.fromScene(room, 0.03).texture;
+    this.studio = environment;
     maker.dispose();
     for (const scene of [this.world, this.hand]) {
       scene.environment = environment;
@@ -463,8 +505,16 @@ export class Scene {
       const rim = new THREE.DirectionalLight(0x9fb8ff, 1.6);
       rim.position.set(3, 1, -2);
       scene.add(key, rim);
+      this.lights.push({ scene, key, rim });
     }
 
+    const worn = surface('worn', 256, 4);
+    for (const map of [worn.packed, worn.normal]) map.repeat.setScalar(2);
+    for (const material of [shell, trim, steel, black]) {
+      material.roughnessMap = worn.packed;
+      material.normalMap = worn.normal;
+      material.normalScale.setScalar(0.2);
+    }
     this.gun = new THREE.Group();
     this.hand.add(this.gun);
     this.blasters = {};
@@ -473,6 +523,9 @@ export class Scene {
       const { parts, muzzle, y, own, slide, mag, spinner, travel = 0.075 } = build(energy);
       const group = new THREE.Group();
       group.add(...(own ? tagParts(id, energy, muzzle, y) : common()), ...parts, ...[slide, mag, spinner].filter(Boolean));
+      const moving = [slide, mag, spinner].filter(Boolean);
+      moving.forEach((part) => fuse(part));
+      fuse(group, moving);
       const bloom = halo(WEAPONS[id].color, 0.3, 0.5);
       bloom.position.set(0, y, -muzzle);
       group.add(bloom);
@@ -532,7 +585,7 @@ export class Scene {
     })();
     this.stage = this.makeStage();
     this.hand.add(this.stage);
-    Object.assign(this, { kick: 0, lower: 0, heat: 0, yaw: 0, pitch: 0, spin: 0, mode: 'home', zoom: 1, aspect: 1 });
+    Object.assign(this, { twist: 0, kick: 0, lower: 0, heat: 0, yaw: 0, pitch: 0, spin: 0, mode: 'home', zoom: 1, aspect: 1, sight: 0, push: 0, pushed: 0, width: 1, height: 1 });
     this.setFinish('bone');
     this.setWeapon('pulse');
     this.listenForMotion(canvas.ownerDocument);
@@ -599,31 +652,77 @@ export class Scene {
     });
   }
 
-  resize(width, height) {
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+  resize(width = this.width, height = this.height) {
+    Object.assign(this, { width, height });
+    const { preset, scale } = this.quality;
+    const ratio = Math.min(window.devicePixelRatio, this.pilot ? preset.pixels : 1.75);
+    const post = this.pilot && preset.post;
+    this.renderer.setPixelRatio(post || !this.pilot ? ratio : ratio * scale);
     this.renderer.setSize(width, height, false);
     this.aspect = width / height;
+    if (post) {
+      if (this.post?.main.samples !== preset.samples) {
+        this.post?.dispose();
+        this.post = new Post(this.renderer, preset.samples);
+      }
+      this.post.size(Math.round(width * ratio * scale), Math.round(height * ratio * scale));
+    } else {
+      this.post?.dispose();
+      this.post = null;
+    }
+    this.tall = Math.round(height * ratio * (this.pilot ? scale : 1));
     this.setZoom(this.zoom);
     this.handCamera.aspect = this.aspect;
     this.handCamera.updateProjectionMatrix();
   }
 
+  setMood(built) {
+    this.built = built;
+    this.fresh = 3;
+    for (const { scene, key, rim } of this.lights) {
+      const world = scene === this.world;
+      scene.environment = built?.environment ?? this.studio;
+      scene.environmentIntensity = built ? built.theme.ambient * (world ? 1 : 1.25) : 0.75;
+      key.visible = rim.visible = !built || !world;
+      key.color.setHex(built?.theme.sunColor ?? 0xfff0d6);
+      key.intensity = built ? Math.min(3.4, built.theme.sunPower * 0.9) : 2.6;
+    }
+    this.renderer.toneMappingExposure = built ? built.theme.exposure : 1.15;
+    this.resize();
+  }
+
+  warm() {
+    this.renderer.setRenderTarget(this.post?.main ?? null);
+    this.renderer.compile(this.world, this.camera);
+    this.renderer.compile(this.hand, this.handCamera);
+    this.renderer.setRenderTarget(null);
+  }
+
   takeOver(pilot) {
     this.pilot = pilot;
-    this.setZoom(this.zoom);
+    this.sight = 0;
+    this.push = 0;
+    this.resize();
   }
 
   release() {
     this.pilot = null;
+    this.sight = 0;
+    Object.assign(this.sway, { x: 0, y: 0, yaw: 0, pitch: 0, roll: 0 });
     this.camera.position.set(0, 0, 0);
     this.camera.quaternion.identity();
-    this.setZoom(this.zoom);
+    this.resize();
   }
 
   setZoom(zoom) {
     this.zoom = zoom;
     this.camera.aspect = this.aspect;
-    this.camera.fov = 2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad((this.pilot && this.aspect < 1 ? 78 : FOV) / 2)) / zoom));
+    this.focus(this.pilot ? 1 + this.sight * (this.deep ?? 1) : zoom);
+  }
+
+  focus(zoom) {
+    const usual = this.pilot ? settings.fov * (this.aspect < 1 ? 1 : 0.8) + (this.push ?? 0) : FOV;
+    this.camera.fov = 2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(usual / 2)) / zoom));
     this.camera.updateProjectionMatrix();
   }
 
@@ -647,6 +746,7 @@ export class Scene {
     this.kick = Math.min(1.6, this.kick + kick);
     this.heat = 1;
     this.muzzle.rotation.z = Math.random() * 3;
+    this.twist = Math.random() * 2 - 1;
     this.gun.updateMatrixWorld(true);
     const from = this.muzzle.getWorldPosition(new THREE.Vector3());
     const ahead = new THREE.Vector3(0, 0, -1);
@@ -760,19 +860,44 @@ export class Scene {
       });
       this.dust.rotation.y = time * 0.03;
     } else {
-      const x = this.aspect > 0.8 ? 0.12 : 0.045;
+      const { sway, sight } = this;
+      const x = (this.aspect > 0.8 ? 0.12 : 0.045) * (1 - sight);
       const long = WEAPONS[this.weapon].classic && blaster.length > 0.9 ? 0.05 : 0;
-      this.gun.position.set(x, -0.33 + (WEAPONS[this.weapon].classic ? 0.01 : -0.02) - long * 0.4 - this.lower * 0.24 + Math.sin(time * 1.7) * 0.004, -0.95 + this.kick * 0.1);
-      this.gun.rotation.set(0.1 + this.kick * 0.16 - this.lower * 0.5, 0.06, this.lower * 0.4);
+      const tuck = Math.sin(Math.min(1, this.lower) * Math.PI) * 0.12;
+      this.gun.position.set(x + sway.x, -0.33 + (WEAPONS[this.weapon].classic ? 0.01 : -0.02) - long * 0.4 - this.lower * 0.24 + Math.sin(time * 1.7) * 0.004 + sway.y + sight * 0.035, -0.95 + this.kick * 0.1 + sight * 0.05);
+      this.gun.rotation.set(0.1 + this.kick * 0.16 - this.lower * 0.5 + sway.pitch - sight * 0.035, 0.06 * (1 - sight) + sway.yaw + this.twist * this.kick * 0.05, this.lower * 0.4 + sway.roll + this.twist * this.kick * 0.07 + tuck);
       this.gun.scale.setScalar(0.6);
     }
     this.handSparks.update(dt);
     this.worldSparks.update(dt);
     this.hand.background = staged ? this.backdrop : null;
-    this.renderer.clear();
-    if (!staged) this.renderer.render(this.world, this.camera);
-    this.renderer.clearDepth();
-    this.renderer.render(this.hand, this.handCamera);
+    const { renderer } = this;
+    if (this.pilot && !staged && this.built) {
+      if (this.quality.tick(dt * 1000)) {
+        this.fresh = 3;
+        this.resize();
+      }
+      this.sight += ((this.zoom > 1 ? 1 : 0) - this.sight) * (1 - Math.exp(-dt * 13));
+      this.pushed += (this.push - this.pushed) * (1 - Math.exp(-dt * 6));
+      const push = this.push;
+      this.push = this.pushed;
+      this.focus(1 + this.sight);
+      this.push = push;
+      this.frames = (this.frames ?? 0) + 1;
+      if (this.fresh > 0) this.fresh -= 1;
+      renderer.shadowMap.needsUpdate = this.fresh > 0 || (this.quality.preset.live && this.frames % 2 === 0);
+      renderer.setRenderTarget(this.post?.main ?? null);
+      renderer.clear();
+      renderer.render(this.world, this.camera);
+      renderer.clearDepth();
+      renderer.render(this.hand, this.handCamera);
+      if (this.post) this.post.draw(time, this.built.theme.exposure, 0.35 + (1 - this.quality.scale) * 1.2);
+      return;
+    }
+    renderer.clear();
+    if (!staged) renderer.render(this.world, this.camera);
+    renderer.clearDepth();
+    renderer.render(this.hand, this.handCamera);
   }
 }
 

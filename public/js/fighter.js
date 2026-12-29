@@ -1,0 +1,384 @@
+import { THREE } from './scene.js';
+import { Shape } from './surfaces.js';
+import { FINISHES, MAX_HP } from './rules.js';
+import { groundAt } from './world-map.js';
+
+const PART = { shell: 0, trim: 1, dark: 2, light: 3, muzzle: 4 };
+const BONES = ['hips', 'chest', 'head', 'gun', 'armL', 'armR', 'foreL', 'foreR', 'thighL', 'thighR', 'shinL', 'shinR', 'footL', 'footR'];
+const THIGH = 0.43;
+const SHIN = 0.42;
+const ARM = 0.27;
+const FORE = 0.27;
+const ANKLE = 0.075;
+
+const place = (x = 0, y = 0, z = 0, sx = 1, sy = sx, sz = sx, rx = 0, ry = 0, rz = 0) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz));
+const block = (w, h, d, bevel = 0.02) => new Shape().box({ x: 0, y: -h / 2, z: 0, w, h, d, bevel }).build();
+const pipe = (top, bottom, h, sides = 14) => new THREE.CylinderGeometry(top, bottom, h, sides);
+const ball = (r, w = 16, h = 12) => new THREE.SphereGeometry(r, w, h);
+
+function buildBody() {
+  const shape = new Shape();
+  const bones = [];
+  const parts = [];
+  const add = (bone, part, geometry, matrix) => {
+    const before = shape.position.length;
+    shape.add(geometry, matrix ?? place());
+    for (let i = before; i < shape.position.length; i += 3) {
+      bones.push(BONES.indexOf(bone), 0, 0, 0);
+      parts.push(PART[part]);
+    }
+    geometry.dispose();
+  };
+  add('hips', 'dark', pipe(0.13, 0.115, 0.16), place(0, 0.02, 0));
+  add('hips', 'shell', block(0.27, 0.1, 0.22, 0.03), place(0, 0.05, 0));
+  add('hips', 'trim', block(0.1, 0.16, 0.05), place(0, -0.02, -0.115, 1, 1, 1, 0.18));
+  for (const s of [-1, 1]) {
+    add('hips', 'trim', block(0.05, 0.15, 0.17), place(s * 0.155, -0.02, 0, 1, 1, 1, 0, 0, s * 0.12));
+    add('hips', 'dark', ball(0.075), place(s * 0.1, -0.05, 0));
+  }
+  add('chest', 'dark', pipe(0.12, 0.1, 0.2), place(0, 0.02, 0));
+  for (const y of [-0.03, 0.02, 0.07]) add('chest', 'trim', new THREE.TorusGeometry(0.113, 0.012, 6, 24), place(0, y, 0, 1, 1, 1, Math.PI / 2));
+  add('chest', 'shell', block(0.38, 0.25, 0.26, 0.055), place(0, 0.235, 0.005));
+  add('chest', 'shell', block(0.155, 0.17, 0.06, 0.028), place(0.094, 0.26, -0.135, 1, 1, 1, 0.14, -0.16));
+  add('chest', 'shell', block(0.155, 0.17, 0.06, 0.028), place(-0.094, 0.26, -0.135, 1, 1, 1, 0.14, 0.16));
+  add('chest', 'light', pipe(0.034, 0.034, 0.03, 20), place(0, 0.265, -0.165, 1, 1, 1, Math.PI / 2));
+  add('chest', 'trim', new THREE.TorusGeometry(0.045, 0.011, 8, 24), place(0, 0.265, -0.163));
+  add('chest', 'trim', block(0.24, 0.05, 0.1, 0.015), place(0, 0.13, -0.09));
+  add('chest', 'trim', block(0.24, 0.24, 0.09, 0.03), place(0, 0.25, 0.155));
+  for (const s of [-1, 1]) {
+    add('chest', 'dark', pipe(0.03, 0.036, 0.16), place(s * 0.07, 0.27, 0.215));
+    add('chest', 'light', pipe(0.02, 0.02, 0.012), place(s * 0.07, 0.186, 0.215));
+    add('chest', 'light', block(0.09, 0.012, 0.012, 0.003), place(s * 0.13, 0.352, -0.115, 1, 1, 1, 0, 0, s * -0.3));
+    add('chest', 'dark', ball(0.072), place(s * 0.225, 0.29, 0));
+  }
+  add('chest', 'dark', pipe(0.052, 0.07, 0.09), place(0, 0.39, 0));
+  add('head', 'shell', ball(0.135, 24, 18), place(0, 0.115, 0.012, 0.94, 1.1, 1.05));
+  add('head', 'dark', block(0.19, 0.1, 0.12, 0.035), place(0, 0.105, -0.082));
+  add('head', 'light', block(0.165, 0.032, 0.03, 0.012), place(0, 0.118, -0.137));
+  add('head', 'trim', block(0.13, 0.07, 0.09, 0.025), place(0, 0.022, -0.075));
+  add('head', 'shell', block(0.035, 0.05, 0.2, 0.014), place(0, 0.255, 0.02));
+  for (const s of [-1, 1]) {
+    add('head', 'trim', pipe(0.045, 0.045, 0.035, 18), place(s * 0.128, 0.11, 0.012, 1, 1, 1, 0, 0, Math.PI / 2));
+    add('head', 'dark', pipe(0.005, 0.007, 0.15, 6), place(s * 0.138, 0.2, 0.03, 1, 1, 1, 0.3));
+  }
+  for (const [side, s] of [['L', -1], ['R', 1]]) {
+    add(`arm${side}`, 'shell', ball(0.1, 18, 14), place(s * 0.02, -0.005, 0, 0.95, 0.95, 1.1));
+    add(`arm${side}`, 'trim', new THREE.TorusGeometry(0.075, 0.012, 6, 22), place(s * 0.03, -0.055, 0, 1, 1, 1, Math.PI / 2));
+    add(`arm${side}`, 'dark', pipe(0.047, 0.04, ARM), place(0, -ARM / 2, 0));
+    add(`arm${side}`, 'dark', ball(0.05), place(0, -ARM, 0));
+    add(`fore${side}`, 'shell', pipe(0.054, 0.045, 0.17, 10), place(0, -0.12, 0));
+    add(`fore${side}`, 'dark', pipe(0.036, 0.034, FORE), place(0, -FORE / 2, 0));
+    add(`fore${side}`, 'light', pipe(0.0475, 0.0465, 0.012, 16), place(0, -0.19, 0));
+    add(`fore${side}`, 'dark', block(0.06, 0.09, 0.075), place(0, -FORE - 0.015, 0));
+    add(`thigh${side}`, 'dark', pipe(0.066, 0.05, THIGH), place(0, -THIGH / 2, 0));
+    add(`thigh${side}`, 'shell', block(0.13, 0.27, 0.14, 0.04), place(s * 0.008, -0.17, -0.012));
+    add(`thigh${side}`, 'trim', block(0.02, 0.13, 0.08, 0.008), place(s * 0.078, -0.17, 0));
+    add(`shin${side}`, 'dark', ball(0.057), place(0, 0, 0));
+    add(`shin${side}`, 'trim', block(0.09, 0.1, 0.05, 0.022), place(0, 0, -0.055));
+    add(`shin${side}`, 'dark', pipe(0.044, 0.036, SHIN), place(0, -SHIN / 2, 0));
+    add(`shin${side}`, 'shell', block(0.112, 0.25, 0.125, 0.036), place(0, -0.2, -0.008));
+    add(`shin${side}`, 'light', block(0.012, 0.13, 0.012, 0.004), place(0, -0.2, -0.074));
+    add(`foot${side}`, 'dark', ball(0.045), place(0, 0, 0));
+    add(`foot${side}`, 'shell', block(0.115, 0.07, 0.2, 0.028), place(0, -0.022, -0.045));
+    add(`foot${side}`, 'trim', block(0.105, 0.05, 0.09, 0.02), place(0, -0.032, -0.16));
+    add(`foot${side}`, 'dark', block(0.122, 0.022, 0.29, 0.008), place(0, -0.062, -0.055));
+  }
+  add('gun', 'shell', block(0.065, 0.1, 0.4, 0.016), place(0, 0, -0.02));
+  add('gun', 'dark', block(0.05, 0.13, 0.055, 0.014), place(0, -0.09, 0.1, 1, 1, 1, 0.25));
+  add('gun', 'dark', block(0.045, 0.14, 0.07, 0.012), place(0, -0.09, -0.06, 1, 1, 1, -0.12));
+  add('gun', 'trim', block(0.05, 0.085, 0.17, 0.016), place(0, -0.005, 0.25));
+  add('gun', 'trim', block(0.034, 0.024, 0.32, 0.006), place(0, 0.062, -0.03));
+  add('gun', 'dark', pipe(0.022, 0.022, 0.09), place(0, 0.098, 0.02, 1, 1, 1, Math.PI / 2));
+  add('gun', 'light', block(0.068, 0.018, 0.2, 0.004), place(0, 0.012, -0.06));
+  add('gun', 'dark', pipe(0.02, 0.02, 0.24), place(0, 0.012, -0.32, 1, 1, 1, Math.PI / 2));
+  add('gun', 'muzzle', pipe(0.03, 0.03, 0.05), place(0, 0.012, -0.43, 1, 1, 1, Math.PI / 2));
+  const geometry = shape.build();
+  geometry.deleteAttribute('color');
+  geometry.deleteAttribute('lift');
+  geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(bones, 4));
+  geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(bones.map((_, i) => (i % 4 ? 0 : 1)), 4));
+  geometry.setAttribute('part', new THREE.Float32BufferAttribute(parts, 1));
+  return geometry;
+}
+
+let bodyShape;
+const shadowShape = new THREE.CircleGeometry(0.5, 24).rotateX(-Math.PI / 2);
+const ringShape = new THREE.RingGeometry(0.42, 0.48, 40).rotateX(-Math.PI / 2);
+const bubbleShape = new THREE.IcosahedronGeometry(1, 4);
+const shadowMap = (() => {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  const fill = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  fill.addColorStop(0, '#fff');
+  fill.addColorStop(0.45, '#fff9');
+  fill.addColorStop(1, '#fff0');
+  ctx.fillStyle = fill;
+  ctx.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(canvas);
+})();
+
+function nameTag() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 72;
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, depthWrite: false, toneMapped: false, fog: false }));
+  sprite.scale.set(1.25, 0.352, 1);
+  sprite.position.y = 2.12;
+  sprite.renderOrder = 6;
+  let last = '';
+  sprite.write = (name, hp) => {
+    if (last === `${name}${hp}`) return;
+    last = `${name}${hp}`;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, 256, 72);
+    ctx.font = '600 34px Barlow, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 7;
+    ctx.strokeStyle = '#120d19';
+    ctx.strokeText(name, 128, 36, 246);
+    ctx.fillStyle = '#f4eee2';
+    ctx.fillText(name, 128, 36, 246);
+    ctx.fillStyle = '#120d19';
+    ctx.fillRect(48, 50, 160, 14);
+    ctx.fillStyle = '#ff5a47';
+    ctx.fillRect(51, 53, 154 * (hp / MAX_HP), 8);
+    map.needsUpdate = true;
+  };
+  return sprite;
+}
+
+function armorMaterial(look, uniforms) {
+  const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 1 });
+  Object.assign(uniforms, {
+    shellColor: { value: new THREE.Color(look.shell) }, trimColor: { value: new THREE.Color(look.trim) }, lightColor: { value: new THREE.Color(0x7fd4ff) },
+    flash: { value: 0 }, rise: { value: 1 },
+  });
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute float part;\nvarying float vPart;\nvarying vec3 vRaw;\nvarying float vHigh;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvPart = part;\nvRaw = position;').replace('#include <project_vertex>', '#include <project_vertex>\nvHigh = transformed.y;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform vec3 shellColor; uniform vec3 trimColor; uniform vec3 lightColor; uniform float flash; uniform float rise;
+        varying float vPart; varying vec3 vRaw; varying float vHigh;
+        float speck(vec3 p) { return fract(sin(dot(floor(p), vec3(12.99, 78.23, 37.72))) * 43758.55); }`)
+      .replace('#include <map_fragment>', `
+        int kind = int(vPart + 0.5);
+        float edgeOn = rise * 2.1 - vHigh + speck(vRaw * 60.0) * 0.16;
+        if (rise < 1.0 && edgeOn < 0.0) discard;
+        float wear = speck(vRaw * 34.0) * 0.5 + speck(vRaw * 90.0 + 3.0) * 0.5;
+        diffuseColor.rgb = kind == 0 ? shellColor * (0.86 + wear * 0.14) : kind == 1 ? trimColor * (0.8 + wear * 0.2) : vec3(0.045, 0.04, 0.05) + wear * 0.012;`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = (kind == 0 ? 0.32 : kind == 1 ? 0.4 : 0.55) + wear * 0.14;')
+      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = kind == 0 ? 0.25 : kind == 1 ? 0.75 : 0.4;')
+      .replace('#include <emissivemap_fragment>', `
+        if (kind == 3) totalEmissiveRadiance += lightColor * 2.6;
+        if (kind == 4) totalEmissiveRadiance += vec3(1.0, 0.28, 0.03) * 1.8;
+        float rim = pow(1.0 - saturate(dot(normalize(vNormal), normalize(vViewPosition))), 2.5);
+        totalEmissiveRadiance += (shellColor * 0.5 + 0.35) * rim * 0.55 + (kind == 0 ? shellColor * 0.07 : vec3(0.0));
+        totalEmissiveRadiance += vec3(1.0, 0.75, 0.6) * flash * (0.12 + rim * 1.6);
+        if (rise < 1.0) totalEmissiveRadiance += lightColor * smoothstep(0.24, 0.0, edgeOn) * 5.0;`);
+  };
+  material.customProgramCacheKey = () => 'fighter';
+  return material;
+}
+
+function bubbleMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: { time: { value: 0 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false,
+    vertexShader: 'varying vec3 vN; varying vec3 vE; varying vec3 vP; void main() { vP = position; vec4 p = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vE = normalize(-p.xyz); gl_Position = projectionMatrix * p; }',
+    fragmentShader: `uniform float time; varying vec3 vN; varying vec3 vE; varying vec3 vP;
+      float hex(vec2 p) { p = abs(p); return max(dot(p, vec2(0.5, 0.866)), p.x); }
+      void main() { float rim = pow(1.0 - abs(dot(normalize(vN), normalize(vE))), 2.6); vec2 p = vec2(atan(vP.z, vP.x) * 4.0, vP.y * 5.0); vec2 r = vec2(1.0, 1.732); vec2 a = mod(p, r) - r * 0.5; vec2 b = mod(p - r * 0.5, r) - r * 0.5; float d = min(hex(a), hex(b)); float line = smoothstep(0.42, 0.5, d);
+        float band = 0.5 + 0.5 * sin(vP.y * 7.0 - time * 5.0); gl_FragColor = vec4(vec3(0.25, 0.7, 1.0) * (rim * 1.3 + line * (0.12 + 0.35 * band) * (0.3 + rim)), 1.0); }`,
+  });
+}
+
+export function makeFighter(finish) {
+  bodyShape ??= buildBody();
+  const look = FINISHES[finish] ?? FINISHES.bone;
+  const uniforms = {};
+  const bones = Object.fromEntries(BONES.map((name) => [name, new THREE.Bone()]));
+  const list = Object.values(bones);
+  const mesh = new THREE.SkinnedMesh(bodyShape, armorMaterial(look, uniforms));
+  mesh.add(...list);
+  mesh.bind(new THREE.Skeleton(list, list.map(() => new THREE.Matrix4())), new THREE.Matrix4());
+  mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.95, 0), 1.5);
+  mesh.castShadow = mesh.receiveShadow = true;
+  const group = new THREE.Group();
+  const shadow = new THREE.Mesh(shadowShape, new THREE.MeshBasicMaterial({ color: 0, map: shadowMap, transparent: true, opacity: 0.6, depthWrite: false }));
+  shadow.renderOrder = 1;
+  const ring = new THREE.Mesh(ringShape, new THREE.MeshBasicMaterial({ color: new THREE.Color(0xd8ff3e).multiplyScalar(1.6), toneMapped: false, transparent: true, opacity: 0.9, depthWrite: false }));
+  ring.position.y = 0.03;
+  const bubble = new THREE.Mesh(bubbleShape, bubbleMaterial());
+  bubble.position.y = 0.92;
+  bubble.scale.set(0.66, 1.08, 0.66);
+  bubble.renderOrder = 5;
+  const tag = nameTag();
+  group.add(mesh, shadow, ring, bubble, tag);
+  return {
+    group, mesh, bones, uniforms, shadow, ring, bubble, tag, look, phase: Math.random(), vx: 0, vz: 0, spin: 0, land: 0, fall: 0, air: 0, kick: 0, twist: 0, lean: 0, side: 0, planted: [true, true], lift: [0, 0],
+    feet: [new THREE.Vector3(-0.13, ANKLE, 0), new THREE.Vector3(0.13, ANKLE, 0)],
+  };
+}
+
+export function dropFighter({ group, tag, mesh }) {
+  tag.material.map.dispose();
+  mesh.skeleton.dispose();
+  group.traverse((o) => o.material?.dispose());
+  group.removeFromParent();
+}
+
+const V = Array.from({ length: 14 }, () => new THREE.Vector3());
+const basis = new THREE.Matrix4();
+const euler = new THREE.Euler();
+const tilt = new THREE.Quaternion();
+const [xAxis, yAxis, zAxis] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+
+function hang(bone, from, to, front) {
+  bone.position.copy(from);
+  yAxis.subVectors(from, to).normalize();
+  xAxis.crossVectors(yAxis, front).normalize();
+  zAxis.crossVectors(xAxis, yAxis);
+  bone.quaternion.setFromRotationMatrix(basis.makeBasis(xAxis, yAxis, zAxis));
+}
+
+function bend(from, target, upper, lower, pole, joint) {
+  const way = V[12].subVectors(target, from);
+  const far = Math.min(upper + lower - 0.004, Math.max(Math.abs(upper - lower) + 0.02, way.length()));
+  way.normalize();
+  target.copy(from).addScaledVector(way, far);
+  const along = (upper * upper - lower * lower + far * far) / (2 * far);
+  const out = Math.sqrt(Math.max(0, upper * upper - along * along));
+  const side = V[13].copy(pole).addScaledVector(way, -pole.dot(way)).normalize();
+  return joint.copy(from).addScaledVector(way, along).addScaledVector(side, out);
+}
+
+const BACK = new THREE.Vector3(0, 0, 1);
+const KNEE = new THREE.Vector3(0, 0.1, -1);
+const ease = (rate, dt) => 1 - Math.exp(-rate * dt);
+
+export function poseFighter(model, map, { x, y, z, yaw, pitch }, time, dt, id, events) {
+  const { group, bones, feet } = model;
+  const [dx, dz] = [x - group.position.x, z - group.position.z];
+  const jumped = Math.hypot(dx, dz) > 1.2 || dt <= 0;
+  const turned = Math.atan2(Math.sin(yaw - group.rotation.y), Math.cos(yaw - group.rotation.y));
+  const [c, s] = [Math.cos(yaw), Math.sin(yaw)];
+  const wantX = jumped ? 0 : (dx * c - dz * s) / dt;
+  const wantZ = jumped ? 0 : (dx * s + dz * c) / dt;
+  const before = model.vz;
+  model.vx += (wantX - model.vx) * ease(12, dt);
+  model.vz += (wantZ - model.vz) * ease(12, dt);
+  model.spin += ((jumped ? 0 : turned / dt) - model.spin) * ease(10, dt);
+  const floor = groundAt(map, x, z, y);
+  const high = y - floor;
+  const speedY = jumped ? 0 : (y - group.position.y) / dt;
+  const flying = high > 0.12;
+  if (flying) model.fall = Math.min(model.fall, speedY);
+  else {
+    if (model.fall < -3) {
+      model.land = Math.min(1, -model.fall / 11);
+      events?.landed(x, y, z, model.land);
+    }
+    model.fall = 0;
+  }
+  model.air += ((flying ? 1 : 0) - model.air) * ease(flying ? 14 : 20, dt);
+  model.land *= Math.exp(-dt * 7);
+  model.kick *= Math.exp(-dt * 13);
+  group.position.set(x, y, z);
+  group.rotation.y = yaw;
+
+  const speed = Math.hypot(model.vx, model.vz);
+  const moving = Math.min(1, speed / 1.2);
+  const drive = speed + Math.min(1.4, Math.abs(model.spin) * 0.35) * (1 - moving);
+  const duty = 0.62 - Math.min(0.2, speed * 0.04);
+  const cycle = Math.max(0.46, 0.95 - drive * 0.1);
+  const stride = Math.min(1.02, speed * duty * cycle);
+  if (drive > 0.15) model.phase = (model.phase + dt / cycle) % 1;
+  const [wayX, wayZ] = speed > 0.05 ? [model.vx / speed, model.vz / speed] : [0, -1];
+  let twist = Math.atan2(-model.vx, -model.vz);
+  if (Math.abs(twist) > Math.PI / 2) twist -= Math.sign(twist) * Math.PI;
+  model.twist += (Math.max(-0.75, Math.min(0.75, twist)) * moving - model.twist) * ease(9, dt);
+  model.lean += (Math.max(-0.2, Math.min(0.24, -model.vz * 0.035 - (model.vz - before) * 0.18)) - model.lean) * ease(9, dt);
+  model.side += (Math.max(-0.14, Math.min(0.14, -model.vx * 0.025)) - model.side) * ease(9, dt);
+
+  const wave = model.phase * Math.PI * 4;
+  const bob = Math.cos(wave + 0.7) * 0.026 * moving;
+  const breath = Math.sin(time * 1.9 + id) * 0.006 * (1 - moving);
+  const crouch = 0.035 + moving * 0.03 + model.land * 0.24 + model.air * 0.02;
+  const hips = V[0].set(0, 0.95 - crouch + bob + breath, model.lean * -0.12);
+  euler.set(-model.lean * 0.5, model.twist * 0.8, model.side * 0.6 + Math.sin(wave / 2) * 0.03 * moving);
+  bones.hips.position.copy(hips);
+  bones.hips.quaternion.setFromEuler(euler);
+
+  for (let i = 0; i < 2; i += 1) {
+    const sign = i ? 1 : -1;
+    const part = (model.phase + i * 0.5) % 1;
+    const standing = part < duty;
+    const foot = feet[i];
+    const target = V[1];
+    const wide = 0.115 + (1 - moving) * 0.035;
+    let lift = 0;
+    let push = 0;
+    if (drive > 0.15) {
+      if (standing) push = 0.5 - part / duty;
+      else {
+        const t = (part - duty) / (1 - duty);
+        push = -0.5 + t * t * (3 - 2 * t);
+        lift = Math.sin(t * Math.PI) * (0.07 + Math.min(0.17, speed * 0.035));
+      }
+      if (standing && !model.planted[i] && !flying && speed > 1) events?.stepped(x, y, z, speed);
+      model.planted[i] = standing;
+    }
+    target.set(sign * wide * Math.cos(model.twist * 0.6) + wayX * stride * push, 0, (i ? -0.05 : 0.07) * (1 - moving) + wayZ * stride * push);
+    const ground = flying ? 0 : groundAt(map, x + target.x * c + target.z * s, z - target.x * s + target.z * c, y) - y;
+    const step = Math.max(-0.3, Math.min(0.36, ground));
+    model.lift[i] += (step - model.lift[i]) * ease(18, dt);
+    target.y = ANKLE + model.lift[i] + lift;
+    const rising = speedY > 0 ? 1 : 0.55;
+    target.lerp(V[2].set(sign * 0.13, i ? 0.42 * rising : 0.24, i ? -0.2 : 0.2), model.air);
+    if (jumped) foot.copy(target);
+    else foot.lerp(target, drive > 0.15 || flying ? ease(42, dt) : ease(12, dt));
+    const hip = V[3].set(sign * 0.1, -0.05, 0).applyQuaternion(bones.hips.quaternion).add(hips);
+    const ankle = V[4].copy(foot);
+    const pole = V[5].copy(KNEE);
+    pole.x += sign * 0.12 - Math.sin(model.twist) * 0.8;
+    const knee = bend(hip, ankle, THIGH, SHIN, pole, V[6]);
+    const side = i ? 'R' : 'L';
+    hang(bones[`thigh${side}`], hip, knee, BACK);
+    hang(bones[`shin${side}`], knee, ankle, BACK);
+    bones[`foot${side}`].position.copy(ankle);
+    const toe = drive > 0.15 && !standing ? -Math.sin(((part - duty) / (1 - duty)) * Math.PI * 1.3) * 0.5 * moving : 0;
+    bones[`foot${side}`].quaternion.setFromEuler(euler.set(toe * (model.vz > 0.5 ? -0.6 : 1) - model.air * 0.45, -sign * 0.1 + model.twist * 0.7, 0));
+  }
+
+  const chest = V[7].set(0, 0.17, 0).applyQuaternion(bones.hips.quaternion).add(hips);
+  bones.chest.position.copy(chest);
+  bones.chest.quaternion.setFromEuler(euler.set(pitch * 0.4 - model.lean + model.kick * 0.09 - model.land * 0.25, -0.16 + model.twist * 0.18, model.side, 'YXZ'));
+  euler.order = 'XYZ';
+  bones.head.position.set(0, 0.425, -0.005).applyQuaternion(bones.chest.quaternion).add(chest);
+  bones.head.quaternion.setFromEuler(euler.set(pitch * 0.85 - model.lean * 0.3, 0, model.side * 0.3));
+
+  tilt.setFromEuler(euler.set(pitch + model.kick * 0.14, 0, 0));
+  const pivot = V[8].set(0.02, 0.27, 0).applyQuaternion(bones.chest.quaternion).add(chest);
+  const gun = bones.gun.position.set(0.1, -0.03 + Math.sin(wave) * 0.008 * moving, -0.36 + model.kick * 0.06).applyQuaternion(tilt).add(pivot);
+  bones.gun.quaternion.copy(tilt);
+  for (let i = 0; i < 2; i += 1) {
+    const sign = i ? 1 : -1;
+    const side = i ? 'R' : 'L';
+    const shoulder = V[9].set(sign * 0.232, 0.29, 0).applyQuaternion(bones.chest.quaternion).add(chest);
+    const hand = V[10].set(sign * 0.012, i ? -0.06 : -0.045, i ? 0.11 : -0.12).applyQuaternion(tilt).add(gun);
+    const elbow = bend(shoulder, hand, ARM, FORE + 0.02, V[11].set(sign * 0.75, -1, 0.35), V[6]);
+    hang(bones[`arm${side}`], shoulder, elbow, BACK);
+    hang(bones[`fore${side}`], elbow, hand, BACK);
+  }
+
+  model.shadow.position.y = floor - y + 0.02;
+  model.shadow.scale.setScalar(1 + Math.min(1, high * 0.2));
+  model.shadow.material.opacity = 0.62 * Math.max(0.15, 1 - high * 0.28);
+  const { flash, rise } = model.uniforms;
+  flash.value *= Math.exp(-dt * 9);
+  rise.value = Math.min(1, rise.value + dt * 1.7);
+  if (model.bubble.visible) model.bubble.material.uniforms.time.value = time;
+}
