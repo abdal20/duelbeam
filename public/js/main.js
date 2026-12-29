@@ -9,8 +9,10 @@ import { unlockAudio, play, buzz } from './audio.js';
 import { native, server } from './config.js';
 import { Net } from './net.js';
 import { Vision } from './vision.js';
+import { NativeVision } from './native-vision.js';
 import { Scene } from './scene.js';
 import { Solo } from './solo.js';
+import { WorldGame } from './world.js';
 
 const $ = (id) => document.getElementById(id);
 const css = (n) => `#${n.toString(16).padStart(6, '0')}`;
@@ -23,7 +25,7 @@ const store = {
   set(key, value) { try { localStorage.setItem(`beamduel-${key}`, value); } catch { return; } },
 };
 
-const vision = new Vision($('camera'));
+const vision = native && window.Capacitor.isPluginAvailable?.('Tracker') ? new NativeVision() : new Vision($('camera'));
 let scene;
 try {
   scene = new Scene($('scene'));
@@ -41,12 +43,15 @@ let size = { w: 0, h: 0 };
 let mode = null;
 let duel = null;
 let solo = null;
+let world = null;
+let moving = null;
+let looking = null;
 let wakeLock = null;
 let bannerTimer;
 let hitFx = null;
 let busy = false;
 let incoming = null;
-const debug = new URLSearchParams(location.search).has('debug');
+let debug = new URLSearchParams(location.search).has('debug');
 let streak = 0;
 let trackerFailed = false;
 let armoryFrom = 'home';
@@ -68,6 +73,7 @@ function note(id, text, bad = false) {
 }
 
 function show(screenName) {
+  document.body.dataset.mode = mode ?? '';
   document.body.dataset.screen = screenName;
   scene.mode = { home: 'home', armory: 'armory', play: 'play' }[screenName] ?? 'off';
   if (screenName !== 'play') release();
@@ -110,15 +116,16 @@ function cameraProblem(error) {
   return 'The camera didn’t start. Close other apps that use it, then try again.';
 }
 
-async function prepare() {
+const askMotion = () => window.DeviceOrientationEvent?.requestPermission?.().catch(() => 'denied');
+
+async function prepare(tracking = true) {
   if (busy) return false;
   busy = true;
   unlockAudio();
   note('homeNote', 'Starting the camera…');
   try {
-    const motion = window.DeviceOrientationEvent?.requestPermission?.().catch(() => 'denied');
-    await motion;
-    await vision.startCamera();
+    await askMotion();
+    await vision.startCamera({ tracking });
     note('homeNote', '');
     keepAwake();
     return true;
@@ -135,6 +142,7 @@ function goHome(message = '', bad = false) {
   duel = null;
   solo?.dispose();
   solo = null;
+  leaveWorld();
   hitFx = null;
   vision.stopCamera();
   wakeLock?.release().catch(() => {});
@@ -178,8 +186,135 @@ async function enterDuel(first) {
   net.open({ ...first, name });
 }
 
+function leaveWorld() {
+  world?.dispose();
+  world = null;
+  moving = looking = null;
+  $('knob').style.transform = '';
+  $('feed').replaceChildren();
+}
+
+async function enterByCode(code) {
+  if (!server) return note('homeNote', 'Playing with friends is not available yet. You can still fight drones.', true);
+  unlockAudio();
+  note('homeNote', 'Looking for that code…');
+  await askMotion();
+  let kind;
+  try {
+    kind = await net.peek(code);
+  } catch {
+    return note('homeNote', 'The game server didn’t answer. Try again in a moment.', true);
+  }
+  if (kind === 'world') return enterWorld({ how: 'join', code });
+  if (kind === 'duel') return enterDuel({ t: 'join', code });
+  return note('homeNote', 'Nothing has that code. Check the four letters.', true);
+}
+
+async function enterWorld(first) {
+  if (!server) return note('homeNote', 'The online world is not available yet. You can still fight drones.', true);
+  const name = $('name').value.trim();
+  if (name) store.set('name', name);
+  unlockAudio();
+  await askMotion();
+  mode = 'world';
+  show('home');
+  note('homeNote', 'Opening the world. This can take a minute if the server was asleep…');
+  keepAwake();
+  net.open({ t: 'world', ...first, name, loadout, finish });
+  return undefined;
+}
+
+function feed(text, mine = false) {
+  const line = Object.assign(document.createElement('p'), { textContent: text });
+  line.classList.toggle('mine', mine);
+  $('feed').prepend(line);
+  while ($('feed').children.length > 3) $('feed').lastChild.remove();
+  setTimeout(() => line.remove(), 4500);
+}
+
+function openArena() {
+  world = new WorldGame(scene, {
+    entered: (w) => {
+      note('homeNote', '');
+      banner('');
+      $('worldCode').hidden = w.online;
+      $('worldCode').textContent = `Code ${w.code}`;
+      history.replaceState(null, '', w.online ? location.pathname : `?room=${w.code}`);
+      if (document.body.dataset.screen === 'play') return;
+      resetMe();
+      me.charge = 0;
+      setWeapon(loadout[0]);
+      $('myName').textContent = w.name(w.you);
+      show('play');
+      feed(w.online ? 'Welcome to the online world' : 'Share the code to invite friends');
+    },
+    board: (w) => {
+      $('myName').textContent = w.name(w.you);
+      const rank = w.list.findIndex((p) => p.id === w.you);
+      $('myScore').textContent = rank < 0 ? '' : `#${rank + 1}`;
+      const top = w.list.slice(0, 4);
+      if (rank >= 4) top[3] = w.list[rank];
+      $('board').replaceChildren(...top.map((p) => {
+        const li = document.createElement('li');
+        li.classList.toggle('mine', p.id === w.you);
+        li.append(Object.assign(document.createElement('span'), { textContent: p.bot ? `${p.name} (bot)` : p.name }), Object.assign(document.createElement('b'), { textContent: p.tags }));
+        return li;
+      }));
+      $('clock').textContent = `${w.names.get(w.you)?.tags ?? 0}/${w.goal}`;
+    },
+    fresh: () => {
+      const { charge } = me;
+      resetMe();
+      me.charge = charge;
+      if (world?.phase === 'live') banner('');
+    },
+    self: (state) => Object.assign(me, state),
+    picked: (kind) => {
+      play('pickup');
+      showHit(kind === 'heal' ? '+40 health' : '+50 boost');
+    },
+    hurt: (msg) => {
+      hurt(msg.absorbed === msg.damage);
+      if (msg.chill) {
+        me.chillUntil = performance.now() + CHILL_MS;
+        play('chill');
+      }
+    },
+    dealt: (msg) => showHit(msg.absorbed === msg.damage ? 'Shield' : `${msg.damage}`, msg.zone),
+    heard: (id, loud) => play(id, loud),
+    over: (mine) => {
+      play('over', mine ? 1 : 0.4);
+      if (mine) me.overUntil = performance.now() + OVER_MS;
+    },
+    tagged: ({ by, who }, w) => {
+      feed(`${w.name(by)} tagged ${w.name(who)}`, by === w.you || who === w.you);
+      if (by === w.you) {
+        play('boom');
+        play('win', 0.6);
+        buzz(50);
+        showHit('Tagged!', 'head');
+      }
+      if (who === w.you) {
+        release();
+        me.overUntil = me.chillUntil = 0;
+        play('lose');
+        if (w.phase === 'live') banner('Tagged out', `${w.name(by)} got you. Back in 3 seconds.`);
+      }
+    },
+    won: ({ by, next }, w) => {
+      release();
+      const mine = by === w.you;
+      banner(mine ? 'You win' : 'Round over', `${mine ? 'First' : `${w.name(by)} was first`} to ${w.goal} tags. Next round in ${Math.round(next / 1000)} seconds.`);
+      play(mine ? 'win' : 'lose');
+    },
+    again: () => { banner('Go', '', 900); play('go'); },
+  });
+  world.motion = store.get('motion') !== 'off';
+  $('motion').classList.toggle('active', world.motion);
+}
+
 async function startSolo() {
-  if (!(await prepare())) return;
+  if (!(await prepare(false))) return;
   mode = 'solo';
   beginSolo();
 }
@@ -249,13 +384,23 @@ function hurt(blocked) {
 function onDown(retrying) {
   if (!mode) return;
   if (!retrying) return goHome('The connection was lost. Check your internet and try again.', true);
+  if (mode === 'world' && !world) return note('homeNote', 'Still connecting…');
   if (duel?.phase === 'lobby') note('lobbyNote', 'Reconnecting…');
   else banner('Hold on', 'Reconnecting…');
 }
 
 function onMessage(msg) {
   if (msg.t === 'error') return goHome(msg.error, true);
-  if (msg.t === 'expired') return goHome('That duel has ended.');
+  if (msg.t === 'expired') return goHome('That game has ended.');
+  if (msg.t === 'joined' && msg.kind === 'world') {
+    mode = 'world';
+    if (!world) openArena();
+    return;
+  }
+  if (mode === 'world') {
+    world?.onMessage(msg);
+    return;
+  }
   if (msg.t === 'left') {
     banner('');
     if (duel) duel.leftName = msg.name;
@@ -388,13 +533,15 @@ function renderLobby() {
   else note('lobbyNote', 'Point your camera at someone to test the tracking.' + armorNote());
 }
 
-const live = () => (mode === 'solo' ? !!solo?.active : duel?.phase === 'live' && net.ws?.readyState === 1);
+const live = () => (mode === 'world' ? !!world?.alive && world.phase === 'live' && net.ws?.readyState === 1 : mode === 'solo' ? !!solo?.active : duel?.phase === 'live' && net.ws?.readyState === 1);
 const aim = () => ({ x: size.w / 2, y: size.h / 2 });
 
 function aimedZone(assist) {
   if (mode === 'solo') return solo?.aimed(assist) ?? null;
+  if (mode === 'world') return world?.aimed(assist) ?? null;
   const { body } = vision;
-  const zone = body && zoneAt(body, aim(), assist);
+  if (!body || body.hidden || vision.blockers.some((other) => zoneAt(other, aim(), 0.85))) return null;
+  const zone = zoneAt(body, aim(), assist);
   return zone ? { body, zone, near: body.scale / size.h / vision.zoom / 0.22 } : null;
 }
 
@@ -438,7 +585,9 @@ function fire(fromBurst = false) {
     hitFx = { at: now, zone: target.zone, color: css(weapon.color) };
     play(target.zone === 'head' ? 'head' : 'hit');
   }
-  if (mode === 'duel') {
+  if (mode === 'world') {
+    net.send({ t: 'fire', w: id, ...world.shot() });
+  } else if (mode === 'duel') {
     net.send({ t: 'fire', w: id, z: target?.zone ?? null, n: target?.near ?? 0 });
   } else if (target?.pickup) {
     solo.collect(target.pickup);
@@ -593,9 +742,8 @@ function release() {
 }
 
 function setZoom(zoom) {
-  vision.zoom = zoom;
+  vision.setZoom(zoom);
   scene.setZoom(zoom);
-  $('camera').style.transform = `scale(${zoom})`;
   $('zoom').textContent = `${zoom}×`;
   $('zoom').classList.toggle('active', zoom > 1);
 }
@@ -630,7 +778,7 @@ function drawBody(now) {
   }
   if (mode !== 'duel' || !['lobby', 'play'].includes(document.body.dataset.screen)) return;
   const { body } = vision;
-  if (!body) return drawIncoming(now, size.w / 2, size.h * 0.4);
+  if (!body || body.hidden) return drawIncoming(now, size.w / 2, size.h * 0.4);
   const [hx, hy, bx, by, s] = [body.head.x, body.head.y, body.hips.x, body.hips.y, body.scale];
   const top = hy - s * 0.5;
   const bottom = by + s * 0.15;
@@ -730,10 +878,10 @@ function drawIncoming(now, x, y) {
 
 function drawDebug() {
   const { stats, tracker, body } = vision;
-  $('debug').hidden = false;
+  $('debug').hidden = !debug;
   $('debug').textContent = [
     `people ${stats.person.toFixed(0)} ms, ${stats.personRate.toFixed(0)}/s`, `pose ${stats.pose.toFixed(0)} ms, ${stats.poseRate.toFixed(0)}/s`,
-    stats.info.trim(), `camera ${$('camera').videoWidth}x${$('camera').videoHeight}, light x${vision.gain.toFixed(1)}`, `gyro ${scene.hasGyro ? 'on' : 'off'}, friend ${tracker.friend ? 'saved' : 'no'}`,
+    stats.info.trim(), `camera ${vision.cameraSize}, light x${vision.gain.toFixed(1)}`, `gyro ${scene.hasGyro ? 'on' : 'off'}, friend ${tracker.friend ? 'saved' : 'no'}`,
     `target ${body ? (body.p ? 'body' : 'box') : 'none'}, people ${tracker.tracks.length}`, stats.error ?? '',
   ].join('\n');
 }
@@ -759,9 +907,13 @@ function drawHud(now) {
   if ($('combo').textContent !== combo) $('combo').textContent = combo;
   $('cross').classList.toggle('on', live() && !!aimedZone(WEAPONS[id].assist));
 
+  $('relock').hidden = !(mode === 'duel' && duel?.phase === 'live' && vision.someoneElse);
   let hint = '';
   let angle = null;
-  if (mode === 'solo') {
+  if (mode === 'world') {
+    angle = world?.hurtAngle(now) ?? null;
+    if (world) world.drawRadar($('radar'));
+  } else if (mode === 'solo') {
     const total = solo?.drones.reduce((s, d) => s + d.max, 0) || 0;
     $('foeHp').style.transform = `scaleX(${total ? solo.drones.reduce((s, d) => s + d.hp, 0) / total : 0})`;
     $('foeShield').style.transform = 'scaleX(0)';
@@ -809,7 +961,9 @@ function frame(now) {
     fire(true);
   } else if (me.held && WEAPONS[scene.weapon].auto) fire();
   solo?.update(dt);
+  world?.update(now, dt, (msg) => net.send(msg));
   if (mode === 'duel') vision.sample(now);
+  vision.learning = mode === 'duel' && duel?.phase === 'live';
   if (debug) drawDebug();
   scene.render(now / 1000, dt, scene.mode === 'play' && now < (me.readyAt[scene.weapon] ?? 0), now < me.overUntil);
   drawBody(now);
@@ -822,9 +976,13 @@ $('homeForm').onsubmit = (event) => {
   const code = $('code').value.trim().toUpperCase();
   if (!/^[A-Z]{4}$/.test(code)) return note('homeNote', 'Enter the four-letter code from your friend.', true);
   document.activeElement?.blur();
-  return afterRules(() => enterDuel({ t: 'join', code }));
+  return afterRules(() => enterByCode(code));
 };
 $('solo').onclick = () => afterRules(startSolo);
+$('worldOpen').onclick = () => show('worlds');
+$('worldBack').onclick = () => show('home');
+$('worldOnline').onclick = () => afterRules(() => enterWorld({ how: 'online' }));
+$('worldPrivate').onclick = () => afterRules(() => enterWorld({ how: 'create' }));
 $('rulesBack').onclick = () => { $('rules').hidden = true; };
 $('rulesOpen').onclick = () => {
   $('rules').hidden = false;
@@ -834,6 +992,18 @@ $('ready').onclick = () => {
   unlockAudio();
   vision.remember();
   net.send({ t: 'ready', loadout, finish }); };
+$('worldCode').onclick = async () => {
+  const url = `${server}/?room=${world.code}`;
+  try {
+    if (navigator.share) await navigator.share({ title: 'Beam Duel', text: `Join my Beam Duel world. Code: ${world.code}`, url });
+    else {
+      await navigator.clipboard.writeText(url);
+      feed('Link copied');
+    }
+  } catch (error) {
+    if (error.name !== 'AbortError') feed(`Tell friends the code ${world.code}`);
+  }
+};
 $('share').onclick = async () => {
   const url = `${server}/?room=${duel.code}`;
   try {
@@ -849,7 +1019,7 @@ $('share').onclick = async () => {
 $('again').onclick = () => (mode === 'solo' ? beginSolo() : net.send({ t: 'ready', loadout, finish }));
 document.querySelectorAll('.leave').forEach((button) => {
   button.onclick = () => {
-    if (mode === 'duel') net.leave();
+    if (mode === 'duel' || mode === 'world') net.leave();
     goHome();
   };
 });
@@ -870,7 +1040,78 @@ press('reload', () => reload());
 press('shield', useShield);
 press('flash', useFlash);
 press('over', useOver);
+press('relock', () => { if (vision.adopt()) play('loaded'); });
+let clockTaps = [];
+press('clock', () => {
+  const now = performance.now();
+  clockTaps = [...clockTaps.filter((t) => now - t < 1500), now];
+  if (clockTaps.length < 4) return;
+  clockTaps = [];
+  debug = !debug;
+  $('debug').hidden = !debug;
+});
 press('zoom', () => setZoom(vision.zoom === 1 ? 2 : 1));
+press('motion', () => {
+  if (!world) return;
+  world.motion = !world.motion;
+  store.set('motion', world.motion ? 'on' : 'off');
+  $('motion').classList.toggle('active', world.motion);
+  feed(world.motion ? 'Turn your phone to aim' : 'Drag to aim');
+});
+
+const STICK = 46;
+const steer = (event) => {
+  const area = $('stick').getBoundingClientRect();
+  let x = (event.clientX - area.left - area.width / 2) / STICK;
+  let y = (event.clientY - area.top - area.height / 2) / STICK;
+  const far = Math.hypot(x, y);
+  if (far > 1) {
+    x /= far;
+    y /= far;
+  }
+  world.stick = { x, y };
+  $('knob').style.transform = `translate(${x * STICK}px, ${y * STICK}px)`;
+};
+press('stick', (event) => {
+  if (!world) return;
+  moving = event.pointerId;
+  $('stick').setPointerCapture(event.pointerId);
+  steer(event);
+});
+$('stick').addEventListener('pointermove', (event) => { if (world && event.pointerId === moving) steer(event); });
+['pointerup', 'pointercancel', 'lostpointercapture'].forEach((type) => $('stick').addEventListener(type, () => {
+  moving = null;
+  if (world) world.stick = { x: 0, y: 0 };
+  $('knob').style.transform = '';
+}));
+$('hud').addEventListener('pointerdown', (event) => {
+  if (!world || event.target.closest('#stick') || (event.target.closest('button') && event.target.closest('button').id !== 'fire')) return;
+  looking = { id: event.pointerId, x: event.clientX, y: event.clientY };
+});
+window.addEventListener('pointermove', (event) => {
+  if (!world || looking?.id !== event.pointerId) return;
+  const speed = 0.0062 / vision.zoom;
+  world.look((event.clientX - looking.x) * speed, (event.clientY - looking.y) * speed);
+  looking.x = event.clientX;
+  looking.y = event.clientY;
+});
+['pointerup', 'pointercancel'].forEach((type) => window.addEventListener(type, (event) => { if (looking?.id === event.pointerId) looking = null; }));
+window.addEventListener('keydown', (event) => {
+  if (!world || event.target.closest?.('input')) return;
+  world.keys.add(event.code);
+  if (event.repeat) return;
+  if (event.code === 'Space') {
+    event.preventDefault();
+    me.held = true;
+    fire();
+  }
+  if (event.code === 'KeyR') reload();
+});
+window.addEventListener('keyup', (event) => {
+  world?.keys.delete(event.code);
+  if (event.code === 'Space') release();
+});
+window.addEventListener('blur', () => world?.keys.clear());
 
 window.addEventListener('resize', resize);
 window.addEventListener('contextmenu', (event) => event.preventDefault());
@@ -878,9 +1119,10 @@ document.addEventListener('visibilitychange', async () => {
   release();
   if (document.hidden || !mode) return;
   keepAwake();
+  if (mode === 'world') return;
   try {
     await vision.startCamera();
-    await $('camera').play();
+    if (vision instanceof Vision) await $('camera').play();
   } catch (error) {
     if (mode === 'duel') net.leave();
     goHome(cameraProblem(error), true);
@@ -892,16 +1134,22 @@ const room = new URLSearchParams(location.search).get('room');
 if (room && /^[a-z]{4}$/i.test(room)) {
   $('code').value = room.toUpperCase();
   if (net.seat?.code === room.toUpperCase()) {
-    note('homeNote', 'You were in this duel. Tap Join to go back in.');
+    note('homeNote', 'You were in this game. Tap Join to go back in.');
     $('join').onclick = (event) => {
       if (!net.seat) return;
       event.preventDefault();
-      afterRules(() => prepare().then((ok) => {
-        if (!ok) return;
+      afterRules(async () => {
+        await askMotion();
+        if (await net.peek(net.seat.code).catch(() => null) === 'world') {
+          mode = 'world';
+          net.resume();
+          return;
+        }
+        if (!(await prepare())) return;
         mode = 'duel';
         loadTracker();
         net.resume();
-      }));
+      });
     };
   } else {
     note('homeNote', 'Your friend is waiting. Tap Join to enter.');

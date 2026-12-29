@@ -3,12 +3,15 @@ import assert from 'node:assert/strict';
 import WebSocket from 'ws';
 import { startServer } from './server.js';
 import { bodyFromPoints, bodyFromBox, zoneAt } from './public/js/hitbox.js';
+import { gather } from './public/js/people.js';
 import { Tracker, toWorld, toView } from './public/js/tracker.js';
+import { World } from './world.js';
+import { BOXES, SPAWNS, NODES, PICKUPS, EYE, settle, canSee, castShot, aimFrom } from './public/js/world-map.js';
 import { damageFor, cleanLoadout, WEAPONS } from './public/js/rules.js';
 
 let server;
 before(async () => {
-  server = await startServer(0, { countdownMs: 30, roundEndMs: 30, matchGraceMs: 150 });
+  server = await startServer(0, { countdownMs: 30, roundEndMs: 30, matchGraceMs: 150, world: { bots: false, respawnMs: 60, restMs: 80, goal: 2 } });
 });
 after(() => server.close());
 
@@ -172,7 +175,7 @@ test('hit zones follow the body, or the box when there is no pose', () => {
 });
 
 test('a pose that does not fit the person is refused', () => {
-  const t = new Tracker();
+  const t = new Tracker({ needed: 1 });
   t.detections([person(0)], STILL, 0);
   assert.equal(t.pose(t.locked, standing(0.5), STILL, 10), false);
   assert.equal(t.target(STILL, 20).points, null);
@@ -181,7 +184,7 @@ test('a pose that does not fit the person is refused', () => {
 });
 
 test('nobody is tracked when no person is found', () => {
-  const t = new Tracker();
+  const t = new Tracker({ needed: 1 });
   for (let i = 0; i < 5; i += 1) t.detections([], STILL, i * 100);
   assert.equal(t.target(STILL, 500), null);
   t.detections([person(0)], STILL, 600);
@@ -190,7 +193,7 @@ test('nobody is tracked when no person is found', () => {
 });
 
 test('armor stays on a still person while the phone turns', () => {
-  const t = new Tracker();
+  const t = new Tracker({ needed: 1 });
   t.detections([person(0)], STILL, 0);
   for (let i = 0; i < 12; i += 1) {
     const q = yaw(i * 0.02);
@@ -204,7 +207,7 @@ test('armor stays on a still person while the phone turns', () => {
 });
 
 test('the filter removes jitter and keeps up with movement', () => {
-  const t = new Tracker();
+  const t = new Tracker({ needed: 1 });
   t.detections([person(0)], STILL, 0);
   let seed = 7;
   const noise = () => { seed = (seed * 16807) % 2147483647; return (seed / 2147483647 - 0.5) * 0.012; };
@@ -223,7 +226,7 @@ test('the filter removes jitter and keeps up with movement', () => {
     if (i % 6 === 0) t.detections([person(0)], STILL, i * 33);
   }
   assert.ok(smooth < raw * 0.45, `${smooth} against ${raw}`);
-  const m = new Tracker();
+  const m = new Tracker({ needed: 1 });
   for (let i = 0; i < 40; i += 1) {
     const x = i * 0.012;
     if (i % 3 === 0) m.detections([person(x)], STILL, i * 33);
@@ -232,14 +235,83 @@ test('the filter removes jitter and keeps up with movement', () => {
   assert.ok(Math.abs(m.target(STILL, 39 * 33).points[0].x - 39 * 0.012) < 0.015);
 });
 
-test('the lock stays on the remembered friend in a crowd', () => {
-  const t = new Tracker();
-  t.detections([person(0, RED)], STILL, 0);
-  assert.ok(t.remember());
-  for (let i = 1; i < 12; i += 1) t.detections([person(0.3, RED), person(0, BLUE)], STILL, i * 100);
-  assert.ok(Math.abs(t.target(STILL, 1100).box.x - 0.3) < 0.05);
-  for (let i = 12; i < 24; i += 1) t.detections([person(0, BLUE)], STILL, i * 100);
-  assert.equal(t.target(STILL, 2300), null);
+let dice = 3;
+const random = () => { dice = (dice * 16807) % 2147483647; return dice / 2147483647; };
+const unit = (v) => { const n = Math.hypot(...v); return v.map((x) => x / n); };
+const someone = (hue) => {
+  const print = unit(Array.from({ length: 64 }, () => random() - 0.5));
+  return (x, y = 0, size = 1) => {
+    const look = Array.from({ length: 17 }, (_, i) => (i === hue ? 0.7 : i === (hue + 1) % 12 ? 0.3 : 0));
+    return { x: x + (random() - 0.5) * 0.004, y, w: 0.2 * size, h: 0.6 * size, score: 0.9, look, print: unit(print.map((v) => v + (random() - 0.5) * 0.11)) };
+  };
+};
+const run = (t, from, to, scene) => {
+  for (let i = from; i < to; i += 1) {
+    t.detections(scene(i), STILL, i * 33);
+    const got = t.target(STILL, i * 33);
+    if (got) assert.equal(got.track.box.who, 'friend', `frame ${i} locked on the wrong person`);
+  }
+};
+const named = (p, who) => ({ ...p, who });
+
+test('someone who walks in front never gets the lock, and the friend gets it back', () => {
+  for (const hue of [8, 1]) {
+    const friend = someone(0);
+    const blocker = someone(hue);
+    const t = new Tracker({ needed: 4, stale: 260 });
+    run(t, 1, 40, () => [named(friend(0), 'friend')]);
+    assert.ok(t.remember());
+    run(t, 40, 200, (i) => {
+      const x = 0.9 - (i - 40) * 0.0115;
+      const front = named(blocker(x, 0.05, 1.6), 'blocker');
+      return Math.abs(x) < 0.16 ? [front] : [front, named(friend(0), 'friend')];
+    });
+    assert.ok(t.target(STILL, 199 * 33), 'the friend is locked again');
+  }
+});
+
+test('a blocker who stops in front is ignored until the friend steps out', () => {
+  const friend = someone(0);
+  const blocker = someone(5);
+  const t = new Tracker({ needed: 4, stale: 260 });
+  run(t, 1, 40, () => [named(friend(0), 'friend')]);
+  t.remember();
+  run(t, 40, 200, (i) => [named(blocker(Math.max(0, 0.6 - (i - 40) * 0.02), 0, 1.4), 'blocker'), ...(i < 60 ? [named(friend(0), 'friend')] : [])]);
+  assert.equal(t.target(STILL, 199 * 33), null);
+  run(t, 200, 240, () => [named(blocker(0, 0, 1.4), 'blocker'), named(friend(0.35), 'friend')]);
+  assert.ok(Math.abs(t.target(STILL, 239 * 33).box.x - 0.35) < 0.03);
+  assert.ok(t.adopt());
+  t.detections([named(blocker(0, 0, 1.4), 'blocker')], STILL, 240 * 33);
+  assert.ok(Math.abs(t.target(STILL, 240 * 33).box.x) < 0.03, 'the player can pick someone else by hand');
+});
+
+const flat = (cx, cy, size, sure = 0.8, hide = []) => {
+  const spots = { 0: [0, -0.24], 1: [0.012, -0.25], 2: [-0.012, -0.25], 5: [0.06, -0.16], 6: [-0.06, -0.16], 7: [0.08, -0.07], 8: [-0.08, -0.07], 11: [0.04, 0.02], 12: [-0.04, 0.02], 13: [0.04, 0.15], 14: [-0.04, 0.15], 15: [0.04, 0.27], 16: [-0.04, 0.27] };
+  return Array.from({ length: 17 }, (_, i) => (spots[i] && !hide.includes(i) ? [cx + spots[i][0] * size, cy + spots[i][1] * size, sure] : [0, 0, 0])).flat();
+};
+const place = (x, y) => ({ x: x - 0.5, y: y - 0.5 });
+
+test('things that only look like a person are left out', () => {
+  assert.equal(gather([{ p: flat(0.5, 0.5, 1, 0.35) }], [], place).length, 0);
+  assert.equal(gather([{ p: flat(0.5, 0.5, 1, 0.8, [5, 6]) }], [], place).length, 0);
+  assert.equal(gather([], [{ x: 0.4, y: 0.2, w: 0.2, h: 0.6, c: 0.4 }], place).length, 0);
+  const box = { x: 0.4, y: 0.2, w: 0.2, h: 0.6, c: 0.9 };
+  assert.equal(gather([{ p: flat(0.5, 0.5, 1) }, { p: flat(0.503, 0.5, 1), near: true }], [box], place).length, 1);
+});
+
+test('a half hidden body still gives a sensible shape', () => {
+  const box = { x: 0.4, y: 0.2, w: 0.2, h: 0.6, c: 0.9 };
+  const [full] = gather([{ p: flat(0.5, 0.5, 1) }], [box], place);
+  const [half] = gather([{ p: flat(0.5, 0.5, 1, 0.8, [11, 12, 13, 14, 15, 16]) }], [box], place);
+  for (const i of [23, 24]) assert.ok(Math.hypot(full.points[i].x - half.points[i].x, full.points[i].y - half.points[i].y) < 0.05);
+});
+
+test('armor is drawn between two known moments, not guessed', () => {
+  const t = new Tracker({ needed: 1, cutoff: 50 });
+  t.detections([{ ...person(0), points: standing(0) }], STILL, 10);
+  t.detections([{ ...person(0.04), points: standing(0.04) }], STILL, 50);
+  const middle = t.target(STILL, 30).points[11].x;
+  assert.ok(middle > 0.07 && middle < 0.09, `${middle}`);
 });
 
 test('rail shots ignore shields', async () => {
@@ -249,4 +321,137 @@ test('rail shots ignore shields', async () => {
   a.send({ t: 'fire', w: 'rail', z: 'body' });
   await a.until(() => hp(a, 2) === 100 - WEAPONS.rail.damage);
   assert.equal(a.state.players[1].shield, 50);
+});
+
+const settled = ([x, z]) => Math.hypot(settle(x, z)[0] - x, settle(x, z)[1] - z) < 0.01;
+
+test('the map has no spawn, path or pickup inside a wall, and every place can be reached', () => {
+  for (const spot of [...SPAWNS, ...NODES, ...PICKUPS.map((p) => [p.x, p.z])]) assert.ok(settled(spot), `${spot}`);
+  const seen = new Set([0]);
+  const next = [0];
+  while (next.length) {
+    const a = NODES[next.pop()];
+    NODES.forEach((b, i) => {
+      if (seen.has(i) || !canSee([a[0], 0.5, a[1]], [b[0], 0.5, b[1]])) return;
+      seen.add(i);
+      next.push(i);
+    });
+  }
+  assert.equal(seen.size, NODES.length);
+  assert.ok(BOXES.length > 20);
+});
+
+test('world shots hit people, stop at walls and go over low cover', () => {
+  const at = (x, z) => ({ x, z });
+  const level = (from, to, y) => Math.atan2(y - EYE, Math.hypot(to.x - from[0], to.z - from[2]));
+  const shoot = (from, to, y = 1.1) => castShot(from, aimFrom(Math.atan2(-(to.x - from[0]), -(to.z - from[2])), level(from, to, y)), [to]).hit;
+  assert.equal(shoot([18, EYE, 18], at(18, 12)).zone, 'body');
+  assert.equal(shoot([18, EYE, 18], at(18, 12), 1.6).zone, 'head');
+  assert.equal(shoot([18, EYE, 18], at(18, 12), 0.4).zone, 'limb');
+  assert.equal(shoot([10.5, EYE, 0], at(6, 0)), null);
+  assert.equal(shoot([-3.5, EYE, 0], at(3.5, 0), 0.5), null);
+  assert.equal(shoot([-3.5, EYE, 0], at(3.5, 0), 1.6).zone, 'head');
+});
+
+async function visitor(first) {
+  const c = await client();
+  c.ws.on('message', (raw) => { const m = JSON.parse(raw); if (['snap', 'world', 'roster', 'place'].includes(m.t)) c[m.t] = m; });
+  c.send({ t: 'world', name: 'Zoe', ...first });
+  await c.until(() => c.snap && c.roster && c.place);
+  return c;
+}
+
+test('a private world is joined with its code, and strangers never see typed names', async () => {
+  const a = await visitor({ how: 'create' });
+  const b = await visitor({ how: 'join', code: a.code.toLowerCase() });
+  await a.until(() => a.roster.list.length === 2);
+  assert.deepEqual(a.roster.list.map((p) => p.name), ['Zoe', 'Zoe']);
+  const c = await client();
+  c.send({ t: 'look', code: a.code });
+  await c.until(() => c.log.some((m) => m.t === 'kind' && m.kind === 'world'));
+  c.send({ t: 'world', how: 'join', code: 'ZZZZ' });
+  await c.until(() => c.log.some((m) => m.t === 'error'));
+  const d = await visitor({ how: 'online' });
+  const e = await visitor({ how: 'online' });
+  assert.equal(d.code, e.code);
+  assert.notEqual(d.code, a.code);
+  await d.until(() => d.roster.list.length === 2);
+  assert.ok(d.roster.list.every((p) => p.name !== 'Zoe'));
+  b.send({ t: 'leave' });
+  await a.until(() => a.roster.list.length === 1);
+  a.send({ t: 'leave' });
+  await wait(30);
+  assert.ok(!server.worlds.has(a.code));
+});
+
+test('walking works, but teleporting and walls do not', async () => {
+  const a = await visitor({ how: 'create' });
+  const world = server.worlds.get(a.code);
+  const [me] = world.members;
+  Object.assign(me, { x: 18, z: 18, budget: 1 });
+  a.send({ t: 'move', x: 18, z: 17.8, y: 0, p: 0, s: me.seq });
+  await a.until(() => me.z === 17.8);
+  const seq = me.seq;
+  a.send({ t: 'move', x: -18, z: -18, y: 0, p: 0, s: seq });
+  await a.until(() => me.seq === seq + 1);
+  assert.equal(me.z, 17.8);
+  Object.assign(me, { x: 9.5, z: 0, budget: 2 });
+  a.send({ t: 'move', x: 7.6, z: 0, y: 0, p: 0, s: me.seq });
+  await a.until(() => me.seq === seq + 2);
+  assert.equal(me.x, 9.5);
+  a.send({ t: 'move', x: null, z: 'x', y: 0, p: 0, s: me.seq });
+  a.send({ t: 'leave' });
+});
+
+test('tags count, players come back, and the goal starts a new round', async () => {
+  const a = await visitor({ how: 'create', loadout: ['longshot'] });
+  const b = await visitor({ how: 'join', code: a.code });
+  const world = server.worlds.get(a.code);
+  const [me, foe] = world.members;
+  for (let tag = 1; tag <= 2; tag += 1) {
+    await a.until(() => !foe.deadUntil);
+    Object.assign(me, { x: 18, z: 18, readyAt: {}, nextFire: 0, ammo: { ...me.ammo, longshot: 4 } });
+    Object.assign(foe, { x: 18, z: 14, safeUntil: 0, hp: 50, past: [] });
+    a.send({ t: 'fire', w: 'longshot', y: 0, p: Math.atan2(1.6 - EYE, 4) });
+    await b.until(() => b.log.filter((m) => m.t === 'tagged').length === tag);
+  }
+  await b.until(() => b.log.some((m) => m.t === 'won') && b.log.some((m) => m.t === 'again'));
+  await b.until(() => b.roster.list.every((p) => p.tags === 0));
+  a.ws.terminate();
+  const again = await client();
+  again.send({ t: 'resume', code: a.code, token: a.token });
+  await again.until(() => again.log.some((m) => m.t === 'world'));
+  assert.equal(world.people.length, 2);
+  again.send({ t: 'leave' });
+  b.send({ t: 'leave' });
+});
+
+test('bots fill an empty world, move around, fight, and make room for people', () => {
+  const world = new World('TEST', { online: true });
+  clearInterval(world.timer);
+  world.add({ name: 'x' });
+  assert.equal(world.members.length, 5);
+  const bots = world.members.filter((m) => m.bot);
+  const walked = new Map(bots.map((b) => [b.id, 0]));
+  const real = Date.now;
+  let now = real();
+  Date.now = () => now;
+  try {
+    for (let i = 0; i < 3000; i += 1) {
+      now += 66;
+      const before = bots.map((b) => [b.x, b.z, b.seq]);
+      world.tick();
+      bots.forEach((b, n) => {
+        if (b.seq === before[n][2]) walked.set(b.id, walked.get(b.id) + Math.hypot(b.x - before[n][0], b.z - before[n][1]));
+        assert.ok(settled([b.x, b.z]));
+      });
+    }
+  } finally {
+    Date.now = real;
+  }
+  assert.ok([...walked.values()].every((d) => d > 100), [...walked.values()].join());
+  assert.ok(bots.reduce((s, b) => s + b.tags, 0) >= 5);
+  for (let i = 0; i < 6; i += 1) world.add({ name: 'y' });
+  assert.equal(world.members.filter((m) => m.bot).length, 0);
+  world.close();
 });

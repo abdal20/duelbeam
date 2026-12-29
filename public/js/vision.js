@@ -18,7 +18,7 @@ function surface(size) {
 export class Vision {
   constructor(video) {
     this.video = video;
-    this.tracker = new Tracker();
+    this.tracker = new Tracker({ needed: 3 });
     this.detect = surface(DETECT_SIZE);
     this.crop = surface(POSE_SIZE);
     this.zoom = 1;
@@ -249,6 +249,7 @@ export class Vision {
     const place = (p) => ({ ...p, x: job.area.x + (p.x - 0.5) * size, y: job.area.y + (p.y - 0.5) * size, w: p.w * size, h: p.h * size });
     const whole = (p) => !job.near || (p.y - p.h / 2 > 0.02 && p.y + p.h / 2 < 0.98);
     const scope = job.near ? { x: job.area.x, y: job.area.y, w: size, h: size } : null;
+    if (this.learning) this.tracker.enrolWhenSteady(job.t);
     this.tracker.detections(data.people.filter(whole).map(place), job.q, job.t, scope);
     const raw = data.light / this.gain;
     const wanted = Math.max(1, Math.min(3, 95 / Math.max(20, raw)));
@@ -324,16 +325,36 @@ export class Vision {
 
   sample(now) {
     this.body = null;
+    this.blockers = [];
     if (!this.ready || !this.stream || !this.video.videoWidth) return null;
     const shown = this.shownAt ?? now;
     if (now - shown > 1500) return null;
     const target = this.tracker.target(this.turnAt(shown - VIDEO_LAG), shown);
     if (!target) return null;
     const { scale } = this.lens();
+    this.blockers = this.tracker.others(this.turnAt(shown - VIDEO_LAG), shown).filter((x) => x.box.w * x.box.h > target.box.w * target.box.h * 1.25)
+      .map((x) => bodyFromBox({ ...this.toScreen(x.box, scale), w: x.box.w * scale, h: x.box.h * scale }));
     const box = { ...this.toScreen(target.box, scale), w: target.box.w * scale, h: target.box.h * scale };
     this.body = (target.points && bodyFromPoints(target.points.map((p) => this.toScreen(p, scale)), this.view.h)) || bodyFromBox(box);
     this.seenAt = now;
     return this.body;
+  }
+
+  setZoom(zoom) {
+    this.zoom = zoom;
+    this.video.style.transform = `scale(${zoom})`;
+  }
+
+  get cameraSize() {
+    return `${this.video.videoWidth}x${this.video.videoHeight}`;
+  }
+
+  adopt() {
+    return this.tracker.adopt();
+  }
+
+  get someoneElse() {
+    return !!this.tracker.friend && !this.tracker.locked && this.tracker.tracks.some((x) => this.tracker.real(x) && x.misses < 3);
   }
 
   remember() {

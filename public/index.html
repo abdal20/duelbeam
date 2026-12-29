@@ -28,9 +28,12 @@
   <form id="homeForm" autocomplete="off">
     <p class="note" id="homeNote" role="status"></p>
     <input id="name" aria-label="Your name" placeholder="Your name" maxlength="14" enterkeyhint="done">
-    <button class="primary" id="create" type="button">Start a duel</button>
+    <div class="pair">
+      <button class="primary" id="create" type="button">Duel<small>Same room, with camera</small></button>
+      <button class="primary sky" id="worldOpen" type="button">World<small>Play from anywhere</small></button>
+    </div>
     <div class="join">
-      <input id="code" aria-label="Duel code" placeholder="Friend’s code" maxlength="4" autocapitalize="characters" spellcheck="false">
+      <input id="code" aria-label="Game code" placeholder="Code from a friend" maxlength="4" autocapitalize="characters" spellcheck="false">
       <button id="join" type="submit">Join</button>
     </div>
     <div class="row">
@@ -39,6 +42,17 @@
     </div>
     <p class="safety">Stand still and only aim at people who agreed to play. <button type="button" id="rulesOpen">Safety rules</button> <a href="/privacy.html">Privacy</a></p>
   </form>
+</section>
+
+<section id="worlds" class="screen">
+  <div class="sheet">
+    <h2>World</h2>
+    <p>Walk around a 3D arena and tag other players. No camera needed. First to 15 tags wins.</p>
+    <button class="primary sky" id="worldOnline" type="button">Play online</button>
+    <button id="worldPrivate" type="button">Make a private world with a code</button>
+    <p class="note">Online, everyone gets a made-up name, and there is no chat. Bots join when it’s quiet.</p>
+    <button id="worldBack" type="button">Back</button>
+  </div>
 </section>
 
 <section id="armory" class="screen">
@@ -77,17 +91,24 @@
     <div id="clock"></div>
     <div class="bar theirs"><span id="foeName"></span><i><b id="foeHp"></b><u id="foeShield"></u></i><em id="foeScore"></em></div>
   </div>
+  <canvas id="radar" width="184" height="184" aria-hidden="true"></canvas>
+  <ol id="board" aria-label="Scores"></ol>
+  <button id="worldCode" hidden></button>
+  <div id="feed" role="status"></div>
+  <div id="stick" aria-label="Walk"><i id="knob"></i></div>
   <div id="combo"></div>
   <button id="quit" class="leave" aria-label="Leave the game">✕</button>
   <div id="cross"><i></i><i></i><i></i><i></i></div>
   <div id="hitmark"></div>
   <div id="arrow"></div>
+  <button id="relock" hidden>This is my opponent</button>
   <p id="hint" role="status"></p>
   <pre id="debug" hidden></pre>
   <div class="gear">
     <button id="over"><b></b><span>Boost</span></button>
     <button id="shield">Shield</button>
     <button id="flash">Flash</button>
+    <button id="motion">Motion</button>
     <button id="zoom">1×</button>
   </div>
   <div class="trigger">
@@ -117,6 +138,7 @@
       <li>Stand in one place. Don’t walk or run while you look at the screen.</li>
       <li>Clear the floor around you. Stay away from stairs, roads and water.</li>
       <li>Play in a private place, only with people who agreed to play. Ask a parent first if a child is playing.</li>
+      <li>In the world mode, sit or stand still too. Turn your phone or drag to look around.</li>
       <li>The flash fills the screen with bright light. Don’t play if bright flashes are a problem for you.</li>
     </ul>
     <button class="primary" id="rulesOk" type="button">I understand</button>

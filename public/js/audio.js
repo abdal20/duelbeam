@@ -3,6 +3,7 @@ import { native } from './config.js';
 let ctx;
 let out;
 let noise;
+let level = 1;
 
 export function unlockAudio() {
   if (!ctx) {
@@ -28,7 +29,7 @@ function tone(type, from, to, time, volume = 0.4, delay = 0) {
   osc.type = type;
   osc.frequency.setValueAtTime(from, at);
   osc.frequency.exponentialRampToValueAtTime(to, at + time);
-  gain.gain.setValueAtTime(volume, at);
+  gain.gain.setValueAtTime(volume * level, at);
   gain.gain.exponentialRampToValueAtTime(0.001, at + time);
   osc.connect(gain).connect(out);
   osc.start(at);
@@ -45,7 +46,7 @@ function burst(frequency, time, volume = 0.4, delay = 0) {
   filter.type = 'bandpass';
   filter.frequency.setValueAtTime(frequency, at);
   filter.frequency.exponentialRampToValueAtTime(frequency / 4, at + time);
-  gain.gain.setValueAtTime(volume, at);
+  gain.gain.setValueAtTime(volume * level, at);
   gain.gain.exponentialRampToValueAtTime(0.001, at + time);
   src.connect(filter).connect(gain).connect(out);
   src.start(at, Math.random() * 0.5, time);
@@ -97,7 +98,11 @@ const SOUNDS = {
   lose: () => [440, 370, 294].forEach((f, i) => tone('square', f, f * 0.95, 0.3, 0.2, i * 0.17)),
 };
 
-export const play = (name) => SOUNDS[name]?.();
+export function play(name, loud = 1) {
+  level = loud;
+  SOUNDS[name]?.();
+  level = 1;
+}
 export function buzz(ms) {
   if (native) window.Capacitor.nativePromise?.('Haptics', 'impact', { style: ms > 60 ? 'HEAVY' : ms > 20 ? 'MEDIUM' : 'LIGHT' })?.catch?.(() => {});
   else navigator.vibrate?.(ms);

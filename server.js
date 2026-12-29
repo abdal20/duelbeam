@@ -11,6 +11,7 @@ import {
   WEAPONS, MAX_HP, SHIELD_HP, ROUND_MS, WINS_NEEDED, OVER_MS, CHILL_MS, CHILL_SLOW,
   damageFor, fullAmmo, cleanLoadout, cleanFinish,
 } from './public/js/rules.js';
+import { World } from './world.js';
 
 const squeeze = promisify(brotliCompress);
 const SQUEEZED = new Set(['.html', '.css', '.js', '.mjs', '.wasm', '.svg', '.onnx', '.task']);
@@ -54,6 +55,7 @@ export function startServer(port = 3000, options = {}) {
   const matchGraceMs = options.matchGraceMs ?? 25000;
   const lobbyGraceMs = options.lobbyGraceMs ?? 180000;
   const rooms = new Map();
+  const worlds = new Map();
   const packed = new Map();
 
   const pack = (file, info) => {
@@ -203,19 +205,66 @@ export function startServer(port = 3000, options = {}) {
     sync(room);
   };
 
+  const newCode = () => {
+    let code;
+    do code = Array.from({ length: 4 }, () => LETTERS[randomInt(LETTERS.length)]).join('');
+    while (rooms.has(code) || worlds.has(code));
+    return code;
+  };
+
+  const openWorld = (online) => {
+    const world = new World(newCode(), { ...options.world, online, onEmpty: (w) => worlds.delete(w.code) });
+    worlds.set(world.code, world);
+    return world;
+  };
+
+  const seat = (ws, world, member) => {
+    ws.world = world;
+    ws.member = member;
+  };
+
+  const enterWorld = (ws, msg, fail) => {
+    let world;
+    if (msg.how === 'online') {
+      world = [...worlds.values()].filter((w) => w.online && !w.full).sort((a, b) => b.people.length - a.people.length)[0];
+    } else if (msg.how === 'join') {
+      world = worlds.get(String(msg.code ?? '').toUpperCase());
+      if (!world) return fail('No world has that code. Check the four letters.');
+      if (world.full) return fail('That world is full. Try again in a moment.');
+    } else if (msg.how !== 'create') return undefined;
+    if (!world && worlds.size >= 150) return fail('The server is full. Try again soon.');
+    world ??= openWorld(msg.how === 'online');
+    return seat(ws, world, world.add({ ws, name: cleanName(msg.name), loadout: msg.loadout, finish: msg.finish }));
+  };
+
   const enter = (ws, msg) => {
     const fail = (error) => ws.send(JSON.stringify({ t: 'error', error }));
     if (msg.t === 'create') {
       if (rooms.size >= 2000) return fail('The server is full. Try again soon.');
-      let code;
-      do code = Array.from({ length: 4 }, () => LETTERS[randomInt(LETTERS.length)]).join('');
-      while (rooms.has(code));
+      const code = newCode();
       const room = { code, players: [], phase: 'lobby', round: 1, endsAt: 0, timer: null, winner: null };
       rooms.set(code, room);
       return addPlayer(room, ws, msg.name);
     }
     ws.tries = (ws.tries ?? 0) + 1;
     if (ws.tries > 15) return ws.close();
+    if (msg.t === 'look') {
+      const code = String(msg.code ?? '').toUpperCase();
+      return ws.send(JSON.stringify({ t: 'kind', kind: worlds.has(code) ? 'world' : rooms.has(code) ? 'duel' : null }));
+    }
+    if (msg.t === 'world') return enterWorld(ws, msg, fail);
+    if (msg.t === 'resume' && worlds.has(msg.code)) {
+      const world = worlds.get(msg.code);
+      const member = world.people.find((m) => m.token === msg.token);
+      if (!member) return ws.send(JSON.stringify({ t: 'expired' }));
+      const old = world.resume(member, ws);
+      seat(ws, world, member);
+      if (old && old !== ws) {
+        old.member = null;
+        old.close();
+      }
+      return undefined;
+    }
     const room = rooms.get(String(msg.code ?? '').toUpperCase());
     if (msg.t === 'join') {
       if (!room) return fail('No duel has that code. Check the four letters.');
@@ -267,6 +316,12 @@ export function startServer(port = 3000, options = {}) {
   };
 
   const handle = (ws, msg) => {
+    if (ws.member) {
+      if (msg.t !== 'leave') return ws.world.handle(ws.member, msg);
+      const { world, member } = ws;
+      seat(ws, null, null);
+      return world.remove(member);
+    }
     const { room, player: p } = ws;
     if (!p) return enter(ws, msg);
     if (msg.t === 'leave') {
@@ -315,17 +370,24 @@ export function startServer(port = 3000, options = {}) {
     ws.alive = true;
     ws.on('pong', () => { ws.alive = true; });
     ws.on('error', () => {});
+    ws.spent = 0;
     ws.on('message', (raw) => {
+      const now = Date.now();
+      ws.spent = Math.max(0, ws.spent - (now - (ws.heard ?? now)) * 0.08) + 1;
+      ws.heard = now;
+      if (ws.spent > 240) return ws.terminate();
       let msg;
       try {
         msg = JSON.parse(raw);
       } catch {
-        return;
+        return undefined;
       }
       if (msg && typeof msg === 'object') handle(ws, msg);
+      return undefined;
     });
     ws.on('close', () => {
       if (ws.player) dropped(ws.room, ws.player);
+      if (ws.member) ws.world.drop(ws.member);
     });
   });
   const heartbeat = setInterval(() => {
@@ -345,15 +407,18 @@ export function startServer(port = 3000, options = {}) {
     http.listen(port, () => resolve({
       port: http.address().port,
       rooms,
+      worlds,
       close: () => {
         clearInterval(heartbeat);
         wss.clients.forEach((ws) => ws.terminate());
+        worlds.forEach((world) => world.close());
         rooms.forEach((room) => {
           clearTimeout(room.timer);
           room.players.forEach((p) => clearTimeout(p.grace));
         });
         wss.close();
         http.close();
+        setTimeout(() => worlds.forEach((world) => world.close()), 50);
         setTimeout(() => rooms.forEach((r) => r.players.forEach((p) => clearTimeout(p.grace))), 50);
       },
     }));

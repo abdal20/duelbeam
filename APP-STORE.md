@@ -15,6 +15,7 @@
 - 1.4 Safety: the rules screen appears before the first game and can be opened again from the start screen.
 - 2.5.2 No downloaded code: the game and the AI files are inside the app.
 - 4.2 More than a website: it uses the camera, motion and haptics, and drones work with no internet.
+- 1.2 Other people's content: strangers in the online world only see made-up names, and there is no chat. Typed names appear only to people who have the code.
 - 5.1 Privacy: no accounts, ads or tracking. Video stays on the phone. The privacy policy is linked on the start screen.
 
 Apple makes the final decision, so this lowers the risk but is not a promise.
@@ -23,9 +24,10 @@ Apple makes the final decision, so this lowers the risk but is not a promise.
 
 - Privacy policy address: your server address followed by `/privacy.html`
 - Kids Category: no
+- Say yes if Apple asks whether players can meet other people online.
 - Age rating: answer Apple's questions honestly. Say yes to frequent cartoon or fantasy violence, and no to realistic violence.
 - App privacy: read Apple's definition of collected data. The server keeps player names only while a duel is open. If your host keeps logs with IP addresses, check whether you need to declare them.
 
 ## Note for the reviewer
 
-Beam Duel is laser tag for two phones. To test it alone, tap Fight drones and turn the phone to find them. To test a duel, use two devices: tap Start a duel on the first and enter its code on the second. The camera picture is processed on the device to find the other player. It is never saved or sent.
+Beam Duel is laser tag for two phones. To test it alone, tap Fight drones and turn the phone to find them. The World mode also works alone: tap World, then Play online, and bots join. To test a duel, use two devices: tap Duel on the first and enter its code on the second. The camera picture is processed on the device to find the other player. It is never saved or sent.

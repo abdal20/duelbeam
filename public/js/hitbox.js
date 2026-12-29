@@ -16,18 +16,18 @@ function toSegment(p, a, b) {
 
 export function bodyFromPoints(p, height) {
   const face = [0, 2, 5, 7, 8];
-  const headSeen = face.reduce((s, i) => s + p[i].v, 0) / face.length;
-  const chestSeen = (p[11].v + p[12].v) / 2;
-  if (chestSeen < 0.5) return null;
+  if ((p[11].v + p[12].v) / 2 < 0.3) return null;
   const neck = mid(p[11], p[12]);
   const hips = mid(p[23], p[24]);
   const scale = Math.max(dist(neck, hips), dist(p[11], p[12]) * 1.2);
-  if (scale < height * 0.025) return null;
-  const head = {
-    x: face.reduce((s, i) => s + p[i].x, 0) / face.length,
-    y: face.reduce((s, i) => s + p[i].y, 0) / face.length,
-  };
-  return { p, head, headSeen, neck, hips, scale };
+  if (scale < height * 0.02) return null;
+  const weight = face.reduce((s, i) => s + p[i].v, 0);
+  const guess = { x: neck.x + (neck.x - hips.x) * 0.4, y: neck.y + (neck.y - hips.y) * 0.4 };
+  const head = weight > 0.8 ? {
+    x: face.reduce((s, i) => s + p[i].x * p[i].v, 0) / weight,
+    y: face.reduce((s, i) => s + p[i].y * p[i].v, 0) / weight,
+  } : guess;
+  return { p, head, headSeen: Math.max(0.5, weight / face.length), neck, hips, scale };
 }
 
 export function bodyFromBox(box) {

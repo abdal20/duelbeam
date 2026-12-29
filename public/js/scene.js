@@ -515,6 +515,21 @@ export class Scene {
     this.handSparks = new Sparks(this.hand, 160, 0.035);
     this.worldSparks = new Sparks(this.world, 260, 0.14);
 
+    this.backdrop = (() => {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 512;
+      const ctx = c.getContext('2d');
+      const fill = ctx.createRadialGradient(128, 215, 0, 128, 215, 256);
+      fill.addColorStop(0, '#5a3a70');
+      fill.addColorStop(0.55, '#2c1f3b');
+      fill.addColorStop(1, '#1b1424');
+      ctx.fillStyle = fill;
+      ctx.fillRect(0, 0, 256, 512);
+      const map = new THREE.CanvasTexture(c);
+      map.colorSpace = THREE.SRGBColorSpace;
+      return map;
+    })();
     this.stage = this.makeStage();
     this.hand.add(this.stage);
     Object.assign(this, { kick: 0, lower: 0, heat: 0, yaw: 0, pitch: 0, spin: 0, mode: 'home', zoom: 1, aspect: 1 });
@@ -559,6 +574,7 @@ export class Scene {
     const zee = new THREE.Vector3(0, 0, 1);
     const euler = new THREE.Euler();
     const tilt = new THREE.Quaternion();
+    const held = new THREE.Quaternion();
     const flip = new THREE.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2);
     window.addEventListener('deviceorientation', (e) => {
       if (e.alpha === null || e.beta === null) return;
@@ -566,7 +582,9 @@ export class Scene {
       const rad = THREE.MathUtils.degToRad;
       const turn = screen.orientation?.angle ?? window.orientation ?? 0;
       euler.set(rad(e.beta), rad(e.alpha), -rad(e.gamma), 'YXZ');
-      this.camera.quaternion.setFromEuler(euler).multiply(flip).multiply(tilt.setFromAxisAngle(zee, -rad(turn)));
+      const aim = this.pilot ? held : this.camera.quaternion;
+      aim.setFromEuler(euler).multiply(flip).multiply(tilt.setFromAxisAngle(zee, -rad(turn)));
+      this.pilot?.tilt(aim);
     });
     doc.addEventListener('pointermove', (e) => {
       if (!e.buttons || e.target.closest?.('button, input, .panel')) return;
@@ -574,7 +592,7 @@ export class Scene {
         this.spin += e.movementX * 0.012;
         return;
       }
-      if (this.hasGyro) return;
+      if (this.hasGyro || this.pilot) return;
       this.yaw -= e.movementX * 0.005;
       this.pitch = THREE.MathUtils.clamp(this.pitch - e.movementY * 0.005, -1.3, 1.3);
       this.camera.quaternion.setFromEuler(new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ'));
@@ -590,10 +608,22 @@ export class Scene {
     this.handCamera.updateProjectionMatrix();
   }
 
+  takeOver(pilot) {
+    this.pilot = pilot;
+    this.setZoom(this.zoom);
+  }
+
+  release() {
+    this.pilot = null;
+    this.camera.position.set(0, 0, 0);
+    this.camera.quaternion.identity();
+    this.setZoom(this.zoom);
+  }
+
   setZoom(zoom) {
     this.zoom = zoom;
     this.camera.aspect = this.aspect;
-    this.camera.fov = 2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(FOV / 2)) / zoom));
+    this.camera.fov = 2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad((this.pilot && this.aspect < 1 ? 78 : FOV) / 2)) / zoom));
     this.camera.updateProjectionMatrix();
   }
 
@@ -738,8 +768,9 @@ export class Scene {
     }
     this.handSparks.update(dt);
     this.worldSparks.update(dt);
+    this.hand.background = staged ? this.backdrop : null;
     this.renderer.clear();
-    this.renderer.render(this.world, this.camera);
+    if (!staged) this.renderer.render(this.world, this.camera);
     this.renderer.clearDepth();
     this.renderer.render(this.hand, this.handCamera);
   }

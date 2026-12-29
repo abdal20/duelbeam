@@ -1,6 +1,6 @@
 # Beam Duel
 
-Phone laser tag for two players, with a solo mode against drones. It runs in the browser.
+Phone laser tag for two players, a shared 3D world for up to eight, and a solo mode against drones. It runs in the browser and as an iPhone app.
 
 ## Play
 
@@ -37,11 +37,16 @@ Run it again after every change. `render.yaml` lets you host the server on Rende
 - `public/js/loader.js`: downloads the AI files with progress and retries
 - `public/js/person-worker.js`: finds people (YOLOX, small model first, then the bigger one)
 - `public/js/pose-worker.js`, `pose-engine.js`: finds the body joints of your opponent (MediaPipe)
+- `ios/App/App/PersonCamera.swift`: iPhone camera and body tracking with Apple Vision
+- `public/js/native-vision.js`, `people.js`: use the iPhone tracking in the game
 - `public/js/tracker.js`: follows people, picks the target, smooths and corrects for phone movement
 - `public/js/armor.js`: armor drawn on the other player
 - `public/js/scene.js`: 3D blasters, drones and the start screen
 - `public/js/solo.js`: drone waves and bosses
 - `public/js/main.js`: screens, controls and HUD
+- `world.js`: the online world on the server, with movement checks, hits, rounds and bots
+- `public/js/world-map.js`: the arena, used by the server and the game
+- `public/js/world.js`: draws the arena and the fighters
 - `play.js`: starts the game and the phone link
 - `server.js`: rooms, rounds, health and score
 
@@ -49,8 +54,8 @@ Run the tests with `npm test`.
 
 ## Limits
 
-- A duel is for two players. When you tap ready, the game remembers the colors of your friend's clothes. Someone dressed in the same colors can still be mixed up with them.
-- Add `?debug=1` to the address to see tracking speed and boxes.
+- A duel is for two players. When you tap ready, the game remembers how your friend's clothes look. Someone dressed the same can still be mixed up with them.
+- Tap the round clock four times to see tracking speed and boxes.
 - Each phone reports its own hits. The server checks damage, fire rate and ammo, but a modified client could still cheat.
 
 ## Licenses
