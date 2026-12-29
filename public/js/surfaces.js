@@ -130,6 +130,78 @@ const RECIPES = {
       return { h: 0.2 + top * 0.4 + corner * 0.12 + bolt * 0.12 - gap * 0.2 + (streak[i] - 0.5) * 0.06 + near(veins[i], 0.5, 0.01) * -0.03, c: corner ? wood.map((t) => t * (1 - corner) + steel * corner) : wood, r: 0.74 + grit[i] * 0.14 - corner * 0.34, m: corner * 0.85, a: 1 - gap * 0.6 };
     },
   }),
+  snow: ({ big, fine, grit, streak }) => ({
+    bump: 2.6,
+    at: (i, u, v) => {
+      const wave = 0.5 + 0.5 * Math.sin((v * 7 + big[i] * 2.4 + Math.sin(u * Math.PI * 2) * 0.35) * Math.PI * 2);
+      const crust = step(0.55, 0.7, fine[i]);
+      const h = 0.35 + wave * 0.13 * big[i] + fine[i] * 0.3 + grit[i] * 0.07 + crust * 0.05;
+      const tone = 0.88 + fine[i] * 0.09 - grit[i] * 0.03;
+      return { h, c: [tone, tone * 1.005, tone * 1.02], r: 0.78 + grit[i] * 0.2, m: 0, a: 0.82 + h * 0.2 + streak[i] * 0.02 };
+    },
+  }),
+  rock: ({ big, fine, grit, cuts, veins }) => ({
+    bump: 6.5,
+    at: (i, u, v) => {
+      const layer = 0.5 + 0.5 * Math.sin((v * 6 + big[i] * 3 + fine[i] * 0.8) * Math.PI * 2);
+      const crack = Math.max(near(cuts[i], 0.5, 0.014) * step(0.48, 0.62, big[i]), near(veins[i], 0.5, 0.008) * 0.5);
+      const lichen = step(0.6, 0.74, big[i]) * step(0.5, 0.6, fine[i]);
+      const tone = (0.34 + fine[i] * 0.3 + grit[i] * 0.13 + layer * 0.06) * (1 - crack * 0.3);
+      return { h: 0.25 + fine[i] * 0.45 + layer * 0.12 + grit[i] * 0.07 - crack * 0.3, c: [tone * 0.98 + lichen * 0.05, tone + lichen * 0.05, tone * 1.05 - lichen * 0.03], r: 0.84 + grit[i] * 0.14, m: 0, a: 1 - crack * 0.6 };
+    },
+  }),
+  tiles: ({ big, fine, grit, veins }) => ({
+    bump: 1.4,
+    at: (i, u, v) => {
+      const [x, y] = [(u * 4) % 1, (v * 4) % 1];
+      const joint = Math.max(1 - step(0.006, 0.018, wrap(x)), 1 - step(0.006, 0.018, wrap(y)));
+      const one = ((Math.floor(u * 4) * 5 + Math.floor(v * 4) * 3) % 7) / 7;
+      const scuff = near(veins[i], 0.5, 0.012) * step(0.5, 0.65, big[i]);
+      const stain = step(0.56, 0.78, big[i]) * 0.25;
+      const tone = (0.72 + one * 0.1 + fine[i] * 0.09) * (1 - joint * 0.6) * (1 - stain) + scuff * 0.06;
+      return { h: 0.5 - joint * 0.3 + fine[i] * 0.03, c: [tone, tone, tone * 0.98], r: 0.34 + fine[i] * 0.2 + stain + scuff * 0.2, m: 0, a: 1 - joint * 0.5 };
+    },
+  }),
+  planks: ({ fine, grit, veins, streak }) => ({
+    bump: 3.2,
+    at: (i, u, v) => {
+      const row = Math.floor(v * 6);
+      const y = (v * 6) % 1;
+      const gap = 1 - step(0.012, 0.05, wrap(y));
+      const end = 1 - step(0.003, 0.008, wrap((u + row * 0.37) % 1));
+      const one = ((row * 5) % 6) / 6;
+      const knot = step(0.7, 0.8, fine[i]) * 0.3;
+      const tone = (0.6 + one * 0.16 + streak[i] * 0.34 - knot * 0.5) * (1 - Math.max(gap, end) * 0.75);
+      const nail = 1 - step(0.004, 0.008, Math.hypot(wrap((u + row * 0.37) % 1) - 0.02, (wrap(y) - 0.25) / 6));
+      return { h: 0.45 + streak[i] * 0.16 - Math.max(gap, end) * 0.4 + near(veins[i], 0.5, 0.014) * -0.05, c: [tone, tone * 0.93, tone * 0.84].map((t) => t * (1 - nail * 0.6)), r: 0.74 + grit[i] * 0.2, m: nail * 0.6, a: 1 - gap * 0.6 };
+    },
+  }),
+  ice: ({ size, big, fine, grit, cuts, veins }) => {
+    const random = maker(51);
+    const sites = Array.from({ length: 36 }, () => [random(), random()]);
+    const count = 6;
+    return {
+      bump: 0.7,
+      at: (i, u, v) => {
+        const [px, py] = [u + (fine[i] - 0.5) * 0.07, v + (big[i] - 0.5) * 0.07];
+        const [cx, cy] = [Math.floor(px * count), Math.floor(py * count)];
+        let one = 9;
+        let two = 9;
+        for (let y = cy - 1; y <= cy + 1; y += 1) for (let x = cx - 1; x <= cx + 1; x += 1) {
+          const site = sites[(((y + count) % count) * count) + ((x + count) % count)];
+          const d = Math.hypot((x + site[0]) / count - px, (y + site[1]) / count - py);
+          if (d < one) [one, two] = [d, one];
+          else if (d < two) two = d;
+        }
+        const main = 1 - step(0.0008, 0.0062 + grit[i] * 0.004, two - one);
+        const hair = near(cuts[i], 0.5, 0.008) * step(0.44, 0.6, big[i]) + near(veins[i], 0.5, 0.005) * 0.7;
+        const bubble = step(0.86, 0.95, grit[i]) * step(0.5, 0.62, fine[i]);
+        const crack = Math.min(1, main + hair * 0.7);
+        const frost = step(0.45, 0.75, fine[i]);
+        return { h: 0.5 - crack * 0.2 + fine[i] * 0.1, c: [crack, frost, bubble], r: 0.06 + frost * 0.22 + crack * 0.35, m: 0, a: 1, size };
+      },
+    };
+  },
   worn: ({ fine, grit, veins, streak }) => ({
     bump: 0.8,
     at: (i) => {
@@ -140,14 +212,15 @@ const RECIPES = {
 };
 
 const cache = new Map();
+const SEEDS = ['slab', 'block', 'panel', 'container', 'crate', 'worn', 'snow', 'rock', 'tiles', 'planks', 'ice'];
 
 export function surface(name, size, anisotropy) {
   const key = `${name}${size}`;
   if (cache.has(key)) return cache.get(key);
-  const seed = 100 + Object.keys(RECIPES).indexOf(name) * 1000;
+  const seed = 100 + SEEDS.indexOf(name) * 1000;
   const streakBase = noise(size, 64, seed + 7);
   const slow = cloud(size, 4, 3, seed + 8);
-  const across = name === 'crate' || name === 'worn';
+  const across = ['crate', 'worn', 'planks'].includes(name);
   const streak = new Float32Array(size * size);
   for (let y = 0; y < size; y += 1) {
     for (let x = 0; x < size; x += 1) {
@@ -156,7 +229,7 @@ export function surface(name, size, anisotropy) {
     }
   }
   const layers = { cuts: cloud(size, 7, 6, seed + 5), big: cloud(size, 3, 4, seed + 1), fine: cloud(size, 8, 5, seed + 2), grit: noise(size, size / 2, seed + 3), veins: cloud(size, 5, 4, seed + 4), streak };
-  const { bump, at } = RECIPES[name](layers);
+  const { bump, at } = RECIPES[name]({ ...layers, size });
   const height = new Float32Array(size * size);
   const color = new Uint8Array(size * size * 4);
   const packed = new Uint8Array(size * size * 4);
@@ -198,7 +271,7 @@ export function surface(name, size, anisotropy) {
     map.needsUpdate = true;
     return map;
   };
-  const made = { color: texture(color, THREE.SRGBColorSpace), packed: texture(packed), normal: texture(normal) };
+  const made = { color: texture(color, name === 'ice' ? THREE.NoColorSpace : THREE.SRGBColorSpace), packed: texture(packed), normal: texture(normal) };
   cache.set(key, made);
   return made;
 }
@@ -322,11 +395,26 @@ export const AIR = /* glsl */`
     return mix(color, airColor + airGlow * glow, clamp(amount, 0.0, 1.0));
   }`;
 
+/* Frostbite Outpost only: where it is warm inside, where it is underground, and where snow settles. */
+export const COLD = /* glsl */`
+  uniform vec4 rooms[4];
+  uniform float roomTop[4];
+  float indoors(vec3 p) { float v = 0.0; for (int i = 0; i < 4; i++) { vec2 d = rooms[i].zw - abs(p.xz - rooms[i].xy); v = max(v, smoothstep(0.05, 0.3, min(d.x, d.y)) * step(p.y, roomTop[i]) * step(-0.3, p.y)); } return v; }
+  float under(vec3 p) { return smoothstep(-0.5, -1.9, p.y); }
+  vec3 warmth(vec3 p, float inside, float below) {
+    float lit = 0.0;
+    for (int i = 0; i < 4; i++) { vec2 at = p.xz - rooms[i].xy; vec2 d = rooms[i].zw - abs(at); if (min(d.x, d.y) < 0.0) continue; vec2 q = mod(at + 2.5, 5.0) - 2.5; float h = roomTop[i] - 0.4 - p.y; lit = 1.0 / (1.0 + dot(q, q) * 0.24 + h * h * 0.1); }
+    vec2 q = p.z > -4.05 ? vec2(mod(p.x + 2.5, 7.0) - 3.5, p.z + 2.0) : vec2(p.x < 7.0 ? p.x : p.x - 15.5, mod(p.z + 3.5, 7.0) - 3.5);
+    float h = -0.7 - p.y;
+    float cave = 1.0 / (1.0 + dot(q, q) * 0.5 + h * h * 0.16);
+    return vec3(1.0, 0.71, 0.45) * (inside * (0.1 + lit * 1.1) + below * (0.03 + cave * 1.05));
+  }`;
+
 const RIPPLES = /* glsl */`
   vec2 dropRing(vec2 at, float seed) { vec2 cell = floor(at); vec2 p = fract(at) - 0.5; float k = fract(sin(dot(cell + seed, vec2(41.3, 289.1))) * 43758.55); float t = fract(airTime * 0.85 + k); p -= (vec2(k, fract(k * 17.3)) - 0.5) * 0.5; float d = length(p); float ring = sin((d - t * 0.42) * 60.0) * smoothstep(0.06, 0.0, abs(d - t * 0.42)) * (1.0 - t); return p / max(d, 0.01) * ring; }
   vec2 rainRings(vec2 p) { return dropRing(p * 2.6, 1.0) + dropRing(p * 3.7 + 0.37, 7.0) + dropRing(p * 5.3 + 0.71, 13.0) * 0.7; }`;
 
-export function dress(material, shared, { ground = false, wet = 0, lights = true, deep = 0, steps = 0 } = {}) {
+export function dress(material, shared, { ground = false, wet = 0, lights = true, deep = 0, steps = 0, cold = 0 } = {}) {
   const sunk = deep > 0 && steps > 0;
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, shared);
@@ -356,6 +444,8 @@ export function dress(material, shared, { ground = false, wet = 0, lights = true
         float puddle = 0.0;
         vec2 deepUv;
         ${AIR}
+        ${cold ? `${COLD}
+        float inRoom; float below; float flakes = 0.0;` : ''}
         ${ground && wet ? RIPPLES : ''}`)
       .replace('#include <map_fragment>', `
         deepUv = vMapUv;
@@ -383,7 +473,15 @@ export function dress(material, shared, { ground = false, wet = 0, lights = true
         puddle = ways * wetness;
         paint.rgb *= mix(1.0, 0.45, puddle) * mix(1.0, 0.78 - rainNow * 0.14, wetness * 0.6);` : ''}
         diffuseColor.rgb *= paint.rgb * mix(0.74, 1.16, macro) * mix(0.92, 1.06, patches);`)
-      .replace('#include <color_fragment>', 'diffuseColor.rgb *= mix(vec3(1.0), vColor.rgb, clamp(paint.a, 0.0, 1.0));')
+      .replace('#include <color_fragment>', `diffuseColor.rgb *= mix(vec3(1.0), vColor.rgb, clamp(paint.a, 0.0, 1.0));${cold ? `
+        inRoom = indoors(vSpot); below = under(vSpot);
+        { float bumpy = texture2D(normalMap, deepUv).a; float open = (1.0 - inRoom) * (1.0 - smoothstep(-0.05, -0.5, vSpot.y));
+          float lying = smoothstep(0.45, 0.8, vFace.y + (bumpy - 0.5) * 0.5 + (patches - 0.5) * 0.35);
+          float blown = smoothstep(0.5, 0.05, vLift + (macro - 0.5) * 0.7 + bumpy * 0.2) * 0.85 + smoothstep(0.66, 0.92, patches * 0.6 + macro * 0.42 + bumpy * 0.12) * 0.4;
+          flakes = clamp(max(lying, blown * step(-0.2, vFace.y)), 0.0, 1.0) * open * ${cold.toFixed(2)};
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.8, 0.85, 0.92) * (0.9 + patches * 0.14), flakes); }` : ''}`)
+      .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+        ${cold ? 'metalnessFactor *= 1.0 - flakes; roughnessFactor = mix(roughnessFactor, 0.86, flakes);' : ''}`)
       .replace('#include <roughnessmap_fragment>', `
         vec4 packedMap = texture2D(roughnessMap, deepUv);
         float roughnessFactor = clamp(roughness * packedMap.g * mix(0.86, 1.12, patches), 0.05, 1.0);
@@ -391,6 +489,7 @@ export function dress(material, shared, { ground = false, wet = 0, lights = true
         roughnessFactor = mix(roughnessFactor, 0.05, puddle);`)
       .replace('#include <normal_fragment_maps>', `${THREE.ShaderChunk.normal_fragment_maps.replaceAll('vNormalMapUv', 'deepUv')}
         normal = normalize(mix(normal, normalize(vNormal), puddle * 0.96));
+        ${cold ? 'normal = normalize(mix(normal, normalize(vNormal), flakes * 0.65));' : ''}
         ${ground && wet ? 'if (rainNow > 0.02) { vec2 rings = rainRings(vSpot.xz) * rainNow * smoothstep(17.0, 4.0, distance(vSpot, cameraPosition)); normal = normalize(normal + (viewMatrix * vec4(rings.x, 0.0, rings.y, 0.0)).xyz * mix(0.05, 0.2, puddle)); }' : ''}`)
       .replace('#include <aomap_fragment>', `
         vec2 floorAt = vSpot.xz / bakedSize + 0.5;
@@ -402,15 +501,17 @@ export function dress(material, shared, { ground = false, wet = 0, lights = true
           float facing = saturate(dot(normal, normalize(vViewPosition))); float strong = (0.035 + 0.965 * pow(1.0 - facing, 5.0)) * mix(1.0, 0.3, smoothstep(0.1, 0.75, roughnessFactor));
           reflectedLight.indirectSpecular = min(textureLod(mirrorMap, seen.xy / seen.w + bent * 0.09, roughnessFactor * 6.5).rgb, vec3(8.0)) * strong * 1.8;
         }` : ''}
+        ${cold ? 'shade *= mix(1.0, 0.2, inRoom) * mix(1.0, 0.07, below);' : ''}
         reflectedLight.indirectDiffuse *= shade;
         reflectedLight.indirectSpecular *= mix(shade, 1.0, 0.3);
         reflectedLight.directDiffuse *= mix(1.0, shade, 0.35);
         ${lights ? `
         vec3 spill = texture2D(bakedLight, ${ground ? 'floorAt' : '(vSpot.xz + vFace.xz * 0.9) / bakedSize + 0.5'}).rgb;
         spill *= spill * ${ground ? '3.2' : '2.6 * exp(-max(0.0, vSpot.y) * 0.55) * (0.65 + 0.35 * max(0.0, -vFace.y + 0.4))'};
+        ${cold ? 'spill *= (1.0 - below) * (1.0 - inRoom); if (inRoom + below > 0.004) spill += warmth(vSpot, inRoom, below) * 1.25 * packedMap.r;' : ''}
         reflectedLight.indirectDiffuse += spill * diffuseColor.rgb;` : ''}`)
       .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.rgb = throughAir(gl_FragColor.rgb, vSpot);');
   };
-  material.customProgramCacheKey = () => `dress${ground}${lights}${wet > 0}${sunk ? steps : 0}`;
+  material.customProgramCacheKey = () => `dress${ground}${lights}${wet > 0}${sunk ? steps : 0}${cold}`;
   return material;
 }

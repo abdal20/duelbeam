@@ -3,6 +3,9 @@ import { AIR } from './surfaces.js';
 
 const smooth = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 const CYCLE = 260;
+/* A light storm passes over Frostbite Outpost for about a minute out of every four. */
+const STORM = 230;
+export const stormNow = (seconds) => { const t = (seconds % STORM) / STORM; return smooth(0.5, 0.62, t) * (1 - smooth(0.8, 0.94, t)); };
 export const rainNow = (seconds) => { const t = (seconds % CYCLE) / CYCLE; return smooth(0.3, 0.42, t) * (1 - smooth(0.78, 0.92, t)); };
 
 function roofMap(map) {
@@ -54,6 +57,34 @@ function rainfall(count, shared, roof) {
   return mesh;
 }
 
+/* Each flake is moved by the graphics chip alone, so thousands of them cost very little. */
+function snowfall(count, shared, roof) {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+  geometry.setAttribute('seed', new THREE.BufferAttribute(seeds(count), 4));
+  const wind = { value: 0 };
+  const points = new THREE.Points(geometry, new THREE.ShaderMaterial({
+    uniforms: { ...shared, roof: { value: roof.texture }, roofWide: { value: roof.wide }, tall: { value: 800 }, wind }, transparent: true, depthWrite: false,
+    vertexShader: `attribute vec4 seed; uniform float airTime; uniform float snowNow; uniform float wind; uniform highp sampler2D roof; uniform float roofWide; uniform float tall; varying float vSee; varying float vSoft; varying vec3 vSpot;
+      void main() { vec3 room = vec3(18.0, 10.0, 18.0); float fall = 1.1 + seed.w * 0.9;
+        vec3 p = seed.xyz * room + vec3(0.92, 0.0, 0.39) * wind * (0.7 + seed.w * 0.6) - vec3(0.0, fall * airTime, 0.0) + vec3(sin(airTime * (0.8 + seed.w) + seed.x * 40.0), 0.0, cos(airTime * (0.7 + seed.y) + seed.z * 40.0)) * (0.35 + 0.25 * seed.y);
+        p = mod(p - cameraPosition + room * 0.5, room) - room * 0.5 + cameraPosition; vSpot = p;
+        float top = textureLod(roof, p.xz / roofWide + 0.5, 0.0).r; vec4 e = viewMatrix * vec4(p, 1.0); float far = -e.z;
+        vSee = step(seed.z, 0.28 + snowNow * 0.72) * step(top, p.y) * step(-0.4, p.y) * smoothstep(0.35, 1.3, far) * smoothstep(9.0, 6.0, far); vSoft = smoothstep(2.4, 0.5, far);
+        gl_Position = vSee > 0.0 ? projectionMatrix * e : vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = clamp((0.018 + seed.w * 0.03) * tall * projectionMatrix[1][1] * 0.5 / max(0.3, far), 1.2, 26.0); }`,
+    fragmentShader: `uniform vec3 airColor; varying float vSee; varying float vSoft; varying vec3 vSpot;
+      void main() { float d = length(gl_PointCoord - 0.5) * 2.0; float a = smoothstep(1.0, mix(0.35, 0.0, vSoft), d) * vSee * mix(0.85, 0.3, vSoft); gl_FragColor = vec4(airColor * 1.35 + 0.12, a);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  }));
+  points.frustumCulled = false;
+  points.renderOrder = 5;
+  points.layers.set(1);
+  points.userData.wind = wind;
+  return points;
+}
+
 function specks(count, shared, roof, splash) {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
@@ -102,6 +133,12 @@ export class Weather {
     this.thick = shared.airShape.value.y;
     this.roof = roofMap(map);
     group.add(birds(Math.round(5 + preset.detail * 4), shared, map.half, this.harbor));
+    this.frost = map.id === 'frost';
+    if (this.frost) {
+      this.dots = snowfall(Math.round(preset.rain * 3) + 500, shared, this.roof);
+      group.add(this.dots);
+      return;
+    }
     if (!preset.rain) return;
     if (this.harbor) {
       this.rain = rainfall(preset.rain, shared, this.roof);
@@ -116,6 +153,16 @@ export class Weather {
   update(time, tall) {
     const now = Date.now() / 1000;
     this.shared.airTime.value = time % 3600;
+    if (this.frost) {
+      const storm = this.forced ?? stormNow(now);
+      this.shared.snowNow.value = storm;
+      this.shared.airShape.value.y = this.thick * (1 + storm * 2.3 + 0.12 * Math.sin(now * 0.19));
+      const { wind } = this.dots.material.uniforms;
+      wind.value = (wind.value + Math.min(0.1, Math.max(0, time - (this.at ?? time))) * (0.5 + storm * 5 + 0.4 * Math.sin(now * 0.5))) % 2600;
+      this.at = time;
+      this.dots.material.uniforms.tall.value = tall;
+      return storm;
+    }
     const wet = this.harbor ? this.forced ?? rainNow(now) : 0;
     this.shared.rainNow.value = wet;
     const gust = this.harbor ? wet * 0.35 : 0.22 * Math.sin(now * 0.09) + 0.12 * Math.sin(now * 0.23);

@@ -1,13 +1,18 @@
 import { THREE } from './scene.js';
 import { Shape } from './surfaces.js';
-import { rollBomb, groundAt } from './world-map.js';
+import { rollBomb, groundAt, floorAt } from './world-map.js';
 
 const up = new THREE.Vector3(0, 1, 0);
 const front = new THREE.Vector3(0, 0, 1);
 
 export function hitSpot(map, from, dir, reach) {
   const p = [0, 1, 2].map((i) => from[i] + dir[i] * reach);
-  if (p[1] < 0.03) return { p: [p[0], 0, p[2]], n: [0, 1, 0], kind: 'ground' };
+  const floor = floorAt(map, p[0], p[2]);
+  if (!map.land && p[1] < 0.03) return { p: [p[0], 0, p[2]], n: [0, 1, 0], kind: 'ground' };
+  if (map.land && Math.abs(p[1] - floor) < 0.09) {
+    const n = new THREE.Vector3(floorAt(map, p[0] - 0.3, p[2]) - floorAt(map, p[0] + 0.3, p[2]), 0.6, floorAt(map, p[0], p[2] - 0.3) - floorAt(map, p[0], p[2] + 0.3)).normalize();
+    return { p: [p[0], floor, p[2]], n: n.toArray(), kind: groundKind(map, p[0], p[2]) };
+  }
   for (const b of map.boxes) {
     const off = [p[0] - b.x, p[1] - b.y - b.h / 2, p[2] - b.z];
     const half = [b.w / 2, b.h / 2, b.d / 2];
@@ -20,7 +25,21 @@ export function hitSpot(map, from, dir, reach) {
   return null;
 }
 
+/* What the bare floor is made of. Only Frostbite Outpost has more than one kind. */
+const FLOORS = { tiles: 'stone', slab: 'stone', planks: 'wood' };
+export function groundKind(map, x, z) {
+  if (map.id !== 'frost') return 'stone';
+  if (floorAt(map, x, z) < -0.5) return 'stone';
+  if (map.iceAt(x, z)) return 'ice';
+  return FLOORS[map.rooms.find(([x0, x1, z0, z1]) => x > x0 && x < x1 && z > z0 && z < z1)?.[4]] ?? 'snow';
+}
+
 export const soundOf = (mapId, kind) => {
+  if (mapId === 'frost') {
+    if (['snow', 'ice', 'wood', 'stone'].includes(kind)) return kind;
+    if (['crate', 'cabin', 'plankroof', 'deck', 'cap', 'planks', 'trunk', 'boat', 'bags'].includes(kind)) return 'wood';
+    return ['concrete', 'vault', 'rock'].includes(kind) ? 'stone' : 'metal';
+  }
   if (kind === 'crate') return 'wood';
   if (['lime', 'pink', 'orange', 'blue', 'bridge', 'tower', 'pillar'].includes(kind)) return 'metal';
   if (mapId === 'harbor' && ['core', 'wall'].includes(kind)) return 'metal';
@@ -28,9 +47,10 @@ export const soundOf = (mapId, kind) => {
 };
 
 export function surfaceUnder(map, x, z, y) {
-  if (y < 0.05) return 'stone';
+  if (map.land && y - floorAt(map, x, z) < 0.06) return groundKind(map, x, z);
+  if (!map.land && y < 0.05) return 'stone';
   const b = map.boxes.find((q) => Math.abs(q.y + q.h - y) < 0.08 && Math.abs(x - q.x) < q.w / 2 + 0.3 && Math.abs(z - q.z) < q.d / 2 + 0.3);
-  return soundOf(map.id, b?.kind);
+  return map.id === 'frost' && ['roof', 'arch', 'plankroof', 'vault'].includes(b?.kind) ? 'snow' : soundOf(map.id, b?.kind);
 }
 
 class Smoke {
@@ -161,6 +181,47 @@ class Marks {
   }
 }
 
+/* Footprints in the snow. The oldest one is reused, and each fades by itself. */
+class Prints {
+  constructor(parent, count, tint) {
+    this.count = count;
+    this.next = 0;
+    this.now = { value: 0 };
+    const plane = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+    this.born = new THREE.InstancedBufferAttribute(new Float32Array(count).fill(-99), 1);
+    plane.setAttribute('born', this.born);
+    this.mesh = new THREE.InstancedMesh(plane, new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, uniforms: { now: this.now, tint: { value: new THREE.Color(tint) } },
+      vertexShader: 'attribute float born; uniform float now; varying float vAge; varying vec2 vAt; void main() { vAge = now - born; vAt = vec2(uv.x * 2.0 - 1.0, uv.y * 2.0 - 1.0); gl_Position = vAge < 45.0 ? projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0) : vec4(2.0, 2.0, 2.0, 1.0); }',
+      fragmentShader: `uniform vec3 tint; varying float vAge; varying vec2 vAt;
+        void main() { vec2 p = vAt * vec2(1.0, 1.0); float sole = length((p - vec2(0.0, 0.28)) * vec2(1.7, 1.55)) - 0.9; float heel = length((p + vec2(0.0, 0.62)) * vec2(2.1, 2.7)) - 0.85; float d = min(sole, heel); float dent = smoothstep(0.1, -0.18, d); float tread = 0.82 + 0.18 * step(0.5, fract(p.y * 5.0)); float rim = smoothstep(0.34, 0.08, d) * (1.0 - dent);
+          float a = (dent * tread * 0.5 + rim * 0.06) * smoothstep(45.0, 25.0, vAge); gl_FragColor = vec4(mix(vec3(0.95), tint, step(0.05, dent)), a);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    }), count);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 1;
+    this.at = new THREE.Object3D();
+    this.tip = new THREE.Quaternion();
+    parent.add(this.mesh);
+  }
+
+  add(map, x, y, z, yaw) {
+    const i = this.next;
+    this.next = (i + 1) % this.count;
+    const n = new THREE.Vector3(floorAt(map, x - 0.2, z) - floorAt(map, x + 0.2, z), 0.4, floorAt(map, x, z - 0.2) - floorAt(map, x, z + 0.2)).normalize();
+    this.at.position.set(x, y + 0.02, z);
+    this.at.quaternion.setFromAxisAngle(up, yaw).premultiply(this.tip.setFromUnitVectors(up, n));
+    this.at.scale.set(0.17, 1, 0.36);
+    this.at.updateMatrix();
+    this.mesh.setMatrixAt(i, this.at.matrix);
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.born.setX(i, this.now.value);
+    this.born.needsUpdate = true;
+  }
+}
+
 class Chunks {
   constructor(parent, count, geometry, material) {
     this.mesh = new THREE.InstancedMesh(geometry, material, count);
@@ -241,7 +302,7 @@ class Chunks {
         c.vz *= drag;
         if (speed < 0.05 && Math.abs(c.vy) < 0.4 && straight.y > 0.999 && c.life > 1e5) {
           c.asleep = true;
-          c.y = Math.max(0.15, groundAt(map, c.x, c.z, c.y) + 0.15);
+          c.y = groundAt(map, c.x, c.z, c.y) + 0.15;
         }
       }
       this.write(i);
@@ -258,6 +319,9 @@ export class Effects {
     built.group.add(this.group);
     this.smoke = new Smoke(this.group, Math.round(70 * preset.detail) + 12, built.shared.sunWay.value);
     this.marks = new Marks(this.group, Math.round(40 * preset.detail) + 8);
+    this.cold = map.id === 'frost';
+    this.soil = { arena: 0xb08a70, harbor: 0x7c878c, frost: 0xdfe8f0 }[map.id];
+    if (this.cold) this.prints = new Prints(this.group, Math.round(90 * preset.detail) + 40, 0x33465f);
     const plate = new Shape().box({ x: 0, y: -0.5, z: 0, w: 1, h: 1, d: 0.55, bevel: 0.12 }).build();
     this.plates = new Chunks(this.group, Math.round(48 * preset.detail) + 12, plate, new THREE.MeshStandardMaterial({ roughness: 0.4, metalness: 0.45 }));
     const crate = new Shape().box({ x: 0, y: -0.15, z: 0, w: 0.3, h: 0.3, d: 0.3, bevel: 0.03, tint: 0xffffff });
@@ -275,8 +339,10 @@ export class Effects {
       const [x, z] = [b.x + sx * (b.w / 2) + Math.sign(sx) * (Math.abs(sx) === 1 ? 0.4 : 0), b.z + sz * (b.d / 2) + Math.sign(sz) * (Math.abs(sz) === 1 ? 0.4 : 0)];
       if (Math.abs(x) > map.half - 1 || Math.abs(z) > map.half - 1 || map.boxes.some((q) => q.y < 0.4 && Math.abs(x - q.x) < q.w / 2 + 0.25 && Math.abs(z - q.z) < q.d / 2 + 0.25)) continue;
       if ([...map.pads, ...map.cells, ...map.pickups].some((q) => Math.hypot(q.x - x, q.z - z) < 1.3)) continue;
-      const i = this.props.add(x, 0.15, z, 0, 0, 0, 1, 1e9, [0xd8b03a, 0xb8472e, 0x3a7ea8][made % 3]);
-      Object.assign(this.props.items[i], { asleep: true, home: [x, z], tint: [0xd8b03a, 0xb8472e, 0x3a7ea8][made % 3] });
+      const floor = map.land ? groundAt(map, x, z, 0.4) : 0;
+      if (floor < -0.5 || (map.land && Math.abs(floorAt(map, x + 0.3, z) - floorAt(map, x - 0.3, z)) > 0.12)) continue;
+      const i = this.props.add(x, floor + 0.15, z, 0, 0, 0, 1, 1e9, [0xd8b03a, 0xb8472e, 0x3a7ea8][made % 3]);
+      Object.assign(this.props.items[i], { asleep: true, home: [x, z, floor + 0.15], tint: [0xd8b03a, 0xb8472e, 0x3a7ea8][made % 3] });
       this.props.items[i].turn.setFromAxisAngle(up, random() * 7);
       this.props.write(i);
       made += 1;
@@ -313,10 +379,12 @@ export class Effects {
       this.props.shove(x, z, y, 3, 0.8);
       return kind;
     }
-    this.marks.add(spot.p, spot.n, 0.16 + power * 0.14, color);
+    this.marks.add(spot.p, spot.n, (0.16 + power * 0.14) * (kind === 'snow' ? 0.7 : 1), color);
     this.scene.worldSparks.emit(at, kind === 'metal' ? 9 : 4, kind === 'metal' ? 0xffc070 : color, kind === 'metal' ? 2 : 1.1, n, 0.8);
     this.scene.worldSparks.emit(at, 3, color, 0.8, n, 0.7);
-    const tint = { metal: 0x6d7278, wood: 0x9a7650, stone: this.map.id === 'arena' ? 0xb08a70 : 0x7c878c }[kind];
+    const tint = { metal: 0x6d7278, wood: 0x9a7650, stone: this.cold ? 0x8d9296 : this.soil, snow: 0xe6eef5, ice: 0xbfe0ee }[kind];
+    if (kind === 'snow') this.smoke.puff(at.x, at.y, at.z, { amount: 2, spread: 0.08, rise: 1.5, burst: 0.7, size: 0.22, grow: 1.6, time: 0.55, alpha: 0.6, tint });
+    if (kind === 'ice') for (let i = 0; i < 3 * this.detail; i += 1) this.plates.add(at.x, at.y, at.z, n.x * 2 + Math.random() - 0.5, 1.4 + Math.random() * 1.6, n.z * 2 + Math.random() - 0.5, 0.035 + Math.random() * 0.04, 1.3, 0xc4e6f2);
     this.smoke.puff(at.x, at.y, at.z, { amount: 1, spread: 0.05, rise: 0.35, size: kind === 'metal' ? 0.16 : 0.3, grow: 1.8, time: 0.6, alpha: kind === 'metal' ? 0.22 : 0.42, tint });
     if (kind === 'wood') for (let i = 0; i < 2 * this.detail; i += 1) this.plates.add(at.x, at.y, at.z, n.x * 2 + Math.random() - 0.5, 1.5 + Math.random() * 1.5, n.z * 2 + Math.random() - 0.5, 0.05, 1.4, 0xa87848);
     this.smash(x, y, z, 0.36, power * 1.6);
@@ -327,7 +395,7 @@ export class Effects {
   blast(x, y, z, radius) {
     const n = Math.max(4, Math.round(12 * this.detail));
     this.smoke.puff(x, y + 0.4, z, { amount: n, spread: 1.1, burst: 3.4, rise: 1.5, size: 1.5, grow: 1.7, time: 1.7, alpha: 0.5, tint: 0x3a3230 });
-    this.smoke.puff(x, y + 0.1, z, { amount: Math.round(n * 0.7), spread: 0.8, burst: 6.5, rise: 0.35, size: 0.9, grow: 2.2, time: 1.1, alpha: 0.35, tint: this.map.id === 'arena' ? 0xa87f66 : 0x707c82 });
+    this.smoke.puff(x, y + 0.1, z, { amount: Math.round(n * 0.7), spread: 0.8, burst: 6.5, rise: 0.35, size: 0.9, grow: 2.2, time: 1.1, alpha: 0.35, tint: this.map.id === 'arena' ? 0xa87f66 : this.cold ? 0xe2eaf2 : 0x707c82 });
     const floor = groundAt(this.map, x, z, y);
     if (y - floor < 1.4) this.marks.add([x, floor, z], [0, 1, 0], radius * 0.85, 0xff6a20);
     for (let i = 0; i < 9 * this.detail; i += 1) {
@@ -372,17 +440,40 @@ export class Effects {
     const now = performance.now();
     this.props.items.forEach((c, i) => {
       if (c.life > 0 || !c.home || now < c.back) return;
-      Object.assign(c, { x: c.home[0], y: 0.15, z: c.home[1], vx: 0, vy: 0, vz: 0, life: 1e9, asleep: true });
+      Object.assign(c, { x: c.home[0], y: c.home[2], z: c.home[1], vx: 0, vy: 0, vz: 0, life: 1e9, asleep: true });
       c.turn.setFromAxisAngle(up, Math.random() * 7);
       this.props.write(i);
     });
   }
 
   dust(x, y, z, power) {
-    this.smoke.puff(x, y + 0.06, z, { amount: Math.max(1, Math.round(power * 6 * this.detail)), spread: 0.25, burst: 1.6 * power, rise: 0.2, size: 0.32, grow: 1.7, time: 0.7, alpha: 0.24 * power + 0.06, tint: this.map.id === 'arena' ? 0xb08a70 : 0x6d7a80 });
+    this.smoke.puff(x, y + 0.06, z, { amount: Math.max(1, Math.round(power * 6 * this.detail)), spread: 0.25, burst: 1.6 * power, rise: 0.2, size: 0.32, grow: 1.7, time: 0.7, alpha: 0.24 * power + 0.06, tint: this.map.id === 'arena' ? 0xb08a70 : this.cold ? 0xe6eef6 : 0x6d7a80 });
+  }
+
+  /* One foot has come down. */
+  tread(kind, x, y, z, yaw, fast) {
+    if (kind !== 'snow' || y - floorAt(this.map, x, z) > 0.08) return;
+    this.prints?.add(this.map, x, y, z, yaw);
+    if (fast) this.smoke.puff(x, y + 0.05, z, { amount: 1, spread: 0.1, burst: 0.5, rise: 0.6, size: 0.16, grow: 1.5, time: 0.45, alpha: 0.4, tint: 0xe6eef6 });
+  }
+
+  breath(x, y, z, yaw) {
+    this.smoke.puff(x - Math.sin(yaw) * 0.2, y, z - Math.cos(yaw) * 0.2, { amount: 1, spread: 0.02, rise: 0.12, burst: 0.12, size: 0.13, grow: 2.2, time: 1.1, alpha: 0.2, tint: 0xeef4fa });
+  }
+
+  /* A whole ice wall comes down. */
+  breakIce(b) {
+    const count = Math.round(26 * this.detail) + 8;
+    for (let i = 0; i < count; i += 1) {
+      const [x, y, z] = [b.x + (Math.random() - 0.5) * b.w, b.y + Math.random() * b.h, b.z + (Math.random() - 0.5) * b.d];
+      this.plates.add(x, y, z, (Math.random() - 0.5) * 3.4, 0.6 + Math.random() * 2.2, (Math.random() - 0.5) * 3.4, 0.08 + Math.random() * 0.2, 3 + Math.random() * 1.6, [0xc4e6f2, 0x9fd0e2, 0xeaf6fb][i % 3]);
+    }
+    this.smoke.puff(b.x, b.y + b.h * 0.35, b.z, { amount: Math.round(5 * this.detail) + 2, spread: Math.max(b.w, b.d) * 0.4, burst: 1.1, rise: 0.5, size: 0.9, grow: 1.4, time: 1.1, alpha: 0.4, tint: 0xe6f2f8 });
+    this.light(b.x, b.y + 1, b.z, 0x9adcff, 30, 6);
   }
 
   update(dt, tall, bounced) {
+    if (this.prints) this.prints.now.value += dt;
     this.smoke.update(dt, tall);
     this.marks.update(dt);
     this.plates.update(this.map, dt);

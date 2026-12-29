@@ -24,15 +24,16 @@ export class Mirror {
     eye.updateMatrixWorld();
     at.setFromMatrixPosition(eye.matrixWorld);
     eye.getWorldDirection(look).add(at);
-    camera.position.set(at.x, -at.y, at.z);
+    const level = this.shared.mirrorY.value * 2;
+    camera.position.set(at.x, level - at.y, at.z);
     camera.up.set(0, 1, 0).applyQuaternion(eye.quaternion).multiply(look.clone().set(1, -1, 1));
-    camera.lookAt(look.x, -look.y, look.z);
+    camera.lookAt(look.x, level - look.y, look.z);
     camera.updateMatrixWorld();
     camera.projectionMatrix.copy(eye.projectionMatrix);
     const { value } = this.shared.mirrorMatrix;
     value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(camera.projectionMatrix).multiply(camera.matrixWorldInverse);
 
-    this.plane.setFromNormalAndCoplanarPoint(GROUND, look.set(0, 0.004, 0)).applyMatrix4(camera.matrixWorldInverse);
+    this.plane.setFromNormalAndCoplanarPoint(GROUND, look.set(0, level / 2 + 0.004, 0)).applyMatrix4(camera.matrixWorldInverse);
     cut.set(this.plane.normal.x, this.plane.normal.y, this.plane.normal.z, this.plane.constant);
     const p = camera.projectionMatrix.elements;
     q.set((Math.sign(cut.x) + p[8]) / p[0], (Math.sign(cut.y) + p[9]) / p[5], -1, (1 + p[10]) / p[14]);

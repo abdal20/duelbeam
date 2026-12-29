@@ -12,7 +12,7 @@ import {
   damageFor, fullAmmo, cleanLoadout, cleanFinish, EARN, XP, levelOf,
 } from './public/js/rules.js';
 import { World } from './world.js';
-import { WORLD_SIZE } from './public/js/world-map.js';
+import { MAPS, WORLD_SIZE } from './public/js/world-map.js';
 import { openBank } from './bank.js';
 import { makeShop } from './shop.js';
 
@@ -247,10 +247,12 @@ export async function startServer(port = 3000, options = {}) {
   }));
 
   const enterWorld = (ws, msg, fail) => {
+    /* wish is the map someone would like. Older apps don't send one, and "any" means no wish. */
+    const wish = typeof msg.map === 'string' && Object.hasOwn(MAPS, msg.map) ? msg.map : null;
     const busiest = (check) => [...worlds.values()].filter((w) => w.online && check(w) && !w.full).sort((a, b) => b.people.length - a.people.length)[0];
     const open = {
-      quick: () => openWorld(true, null, { mode: 'people', map: 'harbor', max: WORLD_SIZE, bots: 0, open: true }),
-      online: () => openWorld(true, 'harbor'),
+      quick: () => openWorld(true, null, { mode: 'people', map: wish ?? 'harbor', max: WORLD_SIZE, bots: 0, open: true }),
+      online: () => openWorld(true, wish ?? 'harbor'),
       create: () => (msg.room ? openWorld(false, null, msg.room) : openWorld(false, msg.map)),
     };
     let world;
@@ -259,10 +261,12 @@ export async function startServer(port = 3000, options = {}) {
       if (!world) return fail('No world has that code. Check the four letters.');
       if (world.full) return fail('That world is full. Try again in a moment.');
     } else if (!Object.hasOwn(open, String(msg.how))) return undefined;
-    else if (msg.how !== 'create') world = busiest((w) => !!w.room === (msg.how === 'quick'));
+    else if (msg.how === 'online') world = busiest((w) => !w.room && (!wish || w.map.id === wish));
+    /* With real players only, a game on another map beats waiting alone. The wish then counts as a vote. */
+    else if (msg.how === 'quick') world = (wish && busiest((w) => w.room && w.map.id === wish)) || busiest((w) => w.room && w.phase === 'lobby') || busiest((w) => w.room);
     if (!world && worlds.size >= 150) return fail('The server is full. Try again soon.');
     world ??= open[msg.how]();
-    return seat(ws, world, world.add({ ws, name: cleanName(msg.name), loadout: msg.loadout, finish: msg.finish, outfit: msg.outfit, purse: ws.purse, owned: bank.owned(ws.purse), level: levelOf(ws.xp ?? 0) }));
+    return seat(ws, world, world.add({ ws, name: cleanName(msg.name), loadout: msg.loadout, finish: msg.finish, outfit: msg.outfit, purse: ws.purse, owned: bank.owned(ws.purse), level: levelOf(ws.xp ?? 0), wish }));
   };
 
   const enter = (ws, msg) => {

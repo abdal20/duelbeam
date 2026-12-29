@@ -6,7 +6,7 @@ import { bodyFromPoints, bodyFromBox, zoneAt } from './public/js/hitbox.js';
 import { gather } from './public/js/people.js';
 import { Tracker, toWorld, toView } from './public/js/tracker.js';
 import { World } from './world.js';
-import { MAPS, EYE, JUMP, BOMB, settle, glide, groundAt, castShot, aimFrom, throwBomb, rollBomb, blastAt } from './public/js/world-map.js';
+import { MAPS, EYE, JUMP, BOMB, settle, glide, groundAt, castShot, aimFrom, throwBomb, rollBomb, blastAt, canSee, liveMap, floorAt } from './public/js/world-map.js';
 import { damageFor, cleanLoadout, cleanFinish, cleanOutfit, cleanRoom, roomLoadout, kindOf, levelOf, xpFor, priceOf, WEAPONS, FINISHES, OUTFITS, PRICES, PACKS, EARN } from './public/js/rules.js';
 import { openBank, cleanKey, newKey, idOf } from './bank.js';
 import { KINDS } from './public/js/skins.js';
@@ -468,9 +468,9 @@ test('bombs bounce, stay in the map, and walls protect from blasts', () => {
   for (const map of Object.values(MAPS)) {
     for (let i = 0; i < 300; i += 1) {
       const [x, z] = map.spawns[i % map.spawns.length];
-      const b = throwBomb([x, EYE, z], i * 0.7, ((i % 9) - 4) * 0.3);
+      const b = throwBomb([x, floorAt(map, x, z) + EYE, z], i * 0.7, ((i % 9) - 4) * 0.3);
       for (let k = 0; k < 26; k += 1) rollBomb(map, b, 0.066);
-      assert.ok(Math.abs(b.x) < map.half && Math.abs(b.z) < map.half && b.y > 0.1, `${map.id} ${b.x} ${b.y} ${b.z}`);
+      assert.ok(Math.abs(b.x) < map.half && Math.abs(b.z) < map.half && b.y > floorAt(map, b.x, b.z) + 0.1, `${map.id} ${b.x} ${b.y} ${b.z}`);
       assert.ok(!map.boxes.some((q) => Math.abs(b.x - q.x) < q.w / 2 && Math.abs(b.z - q.z) < q.d / 2 && b.y > q.y && b.y < q.y + q.h));
     }
   }
@@ -521,9 +521,134 @@ test('gates move players, maps change online, and private worlds keep theirs', a
   assert.equal(b.world.map, 'harbor');
   const world = server.worlds.get(b.code);
   world.finish(world.members[0]);
-  await b.until(() => b.log.some((m) => m.t === 'map' && m.map === 'arena'));
+  await b.until(() => b.log.some((m) => m.t === 'map' && m.map === 'frost'));
   await wait(80);
-  assert.ok(Math.abs(world.members[0].x) <= 22);
+  assert.ok(Math.abs(world.members[0].x) <= 46);
+  b.send({ t: 'leave' });
+});
+
+test('the map picker is on every play screen, and every map has a card and pictures', async () => {
+  const { readFile, access } = await import('node:fs/promises');
+  const read = (file) => readFile(new URL(file, import.meta.url), 'utf8');
+  const [page, main, info, rooms] = await Promise.all(['public/index.html', 'public/js/main.js', 'public/js/maps.js', 'public/js/rooms.js'].map(read));
+  const part = (name) => page.split(`data-page="${name}"`)[1].split('class="page"')[0];
+  assert.ok(part('online').includes('id="mapWish"'), 'online');
+  assert.ok(part('private').includes('id="mapCards"'), 'private');
+  assert.ok(page.includes('id="roomMap"') && page.includes('id="voteMaps"'));
+  for (const id of ['mapWish', 'mapCards', 'voteMaps']) assert.ok(main.includes(`new MapPicker($('${id}')`), id);
+  assert.ok(rooms.includes("new MapPicker($('roomMap')"));
+  assert.deepEqual(Object.keys(MAPS).sort(), ['arena', 'frost', 'harbor']);
+  for (const id of Object.keys(MAPS)) {
+    assert.ok(new RegExp(`^  ${id}: \\{ about:`, 'm').test(info), id);
+    for (const file of [`${id}.jpg`, `${id}-2.jpg`]) await access(new URL(`public/img/${file}`, import.meta.url));
+  }
+});
+
+test('people get the map they ask for: rooms, bot matches and real players only', async () => {
+  for (const map of Object.keys(MAPS)) {
+    const a = await visitor({ how: 'create', map, loadout: ['pulse'] });
+    assert.equal(a.world.map, map);
+    const b = await visitor({ how: 'join', code: a.code });
+    assert.equal(b.world.map, map);
+    a.send({ t: 'leave' });
+    b.send({ t: 'leave' });
+    const c = await visitor({ how: 'online', map });
+    assert.equal(c.world.map, map);
+    c.send({ t: 'leave' });
+    await wait(30);
+  }
+  const lobby = async (first) => {
+    const c = await client();
+    c.ws.on('message', (raw) => { const m = JSON.parse(raw); if (m.t === 'lobby') c.lobby = m; });
+    c.send({ t: 'world', name: 'Zoe', ...first });
+    await c.until(() => c.lobby);
+    return c;
+  };
+  const one = await lobby({ how: 'quick', map: 'frost' });
+  assert.equal(one.lobby.room.map, 'frost');
+  const two = await lobby({ how: 'quick', map: 'arena' });
+  assert.equal(two.lobby.code, one.lobby.code, 'waiting players meet even when they like different maps');
+  assert.equal(two.lobby.room.map, 'frost');
+  assert.deepEqual(two.lobby.votes, { frost: 1, arena: 1 });
+  one.send({ t: 'vote', map: 'arena' });
+  await two.until(() => two.lobby.room.map === 'arena');
+  one.send({ t: 'vote', map: '__proto__' });
+  const world = server.worlds.get(one.lobby.code);
+  await wait(30);
+  assert.equal(world.room.map, 'arena');
+  assert.equal(world.members.filter((m) => m.bot).length, 0);
+  one.send({ t: 'leave' });
+  two.send({ t: 'leave' });
+  await wait(30);
+});
+
+test('after a round people vote for the next map, and hosts can turn that off', async () => {
+  const a = await visitor({ how: 'online', map: 'harbor' });
+  const world = server.worlds.get(a.code);
+  a.send({ t: 'vote', map: 'arena' });
+  await wait(30);
+  assert.equal(world.votes.size, 0, 'no votes while playing');
+  world.finish(world.members[0]);
+  await a.until(() => a.log.some((m) => m.t === 'won' && m.vote));
+  a.send({ t: 'vote', map: 'harbor' });
+  await a.until(() => a.log.some((m) => m.t === 'votes' && m.count.harbor === 1));
+  a.send({ t: 'vote', map: 'frost' });
+  await a.until(() => a.log.some((m) => m.t === 'votes' && m.count.frost === 1 && !m.count.harbor));
+  await a.until(() => a.log.some((m) => m.t === 'map' && m.map === 'frost'));
+  assert.equal(world.map.id, 'frost');
+  a.send({ t: 'leave' });
+  assert.equal(cleanRoom({ vote: false }, ['arena']).vote, false);
+  assert.equal(cleanRoom({}, ['arena']).vote, true);
+});
+
+test('Frostbite Outpost: tunnels, stairs, slopes and ice walls behave the same for everyone', async () => {
+  const map = MAPS.frost;
+  const go = (start, stops) => {
+    const body = { x: start[0], z: start[1], y: start[2], vy: 0, grounded: true };
+    for (const [x, z] of stops) {
+      for (let i = 0; i < 1400 && Math.hypot(x - body.x, z - body.z) > 0.12; i += 1) {
+        const far = Math.hypot(x - body.x, z - body.z);
+        const pace = Math.min(far, 4.8 / 60) / far;
+        glide(map, body, (x - body.x) * pace, (z - body.z) * pace, 1 / 60);
+      }
+      assert.ok(Math.hypot(x - body.x, z - body.z) < 0.2, `stuck at ${body.x.toFixed(1)},${body.z.toFixed(1)},${body.y.toFixed(1)} on the way to ${x},${z}`);
+    }
+    return body.y;
+  };
+  assert.ok(go([-29, -2, 0], [[0, -2]]) < -3, 'down into the tunnel');
+  assert.ok(Math.abs(go([-29, -2, 0], [[0, -2], [0, -24.4]])) < 0.1, 'up inside the lab');
+  assert.ok(Math.abs(go([-29, -2, 0], [[30, -2]])) < 0.1, 'through and out again');
+  assert.ok(Math.abs(go([-20, -24.6, 0], [[-10.6, -24.6], [10, -22], [26, -22]]) - 3.8) < 0.15, 'over the roofs');
+  assert.ok(Math.abs(go([-18.2, -31, 0], [[-30, -31]]) - 5) < 0.1, 'west tower');
+  assert.ok(Math.abs(go([18.2, 27.5, 0], [[30, 27.5]]) - 5) < 0.1, 'east tower');
+  assert.ok(Math.abs(go([-2, 1.8, 0], [[-2, 18]]) - 2.4) < 0.1, 'bridge');
+  assert.ok(castShot(map, [-9, -3.2 + EYE, -2], aimFrom(-Math.PI / 2, 0), []).reach > 20, 'you can see down the tunnel');
+  assert.ok(castShot(map, [0, 6, -40], aimFrom(0, -0.5), []).reach < 16, 'hills stop shots');
+
+  const a = await visitor({ how: 'create', map: 'frost', loadout: ['pulse'] });
+  const b = await visitor({ how: 'join', code: a.code });
+  const world = server.worlds.get(a.code);
+  world.members.forEach((m) => { if (m.bot) world.members = world.members.filter((q) => q !== m); });
+  const [me] = world.members;
+  assert.equal(b.log.find((m) => m.t === 'ice').all.length, map.ice.length);
+  const block = map.ice[2];
+  const stand = [block.x + 2, block.z];
+  const [, zz] = stand;
+  Object.assign(me, { x: stand[0], z: zz, y: groundAt(map, stand[0], zz, 0.2), hp: 100 });
+  for (let i = 0; i < 14 && !world.ice[2].backAt; i += 1) {
+    Object.assign(me, { nextFire: 0 });
+    me.ammo.pulse = 12;
+    a.send({ t: 'fire', w: 'pulse', y: Math.PI / 2, p: 0 });
+    await wait(15);
+  }
+  await b.until(() => b.log.some((m) => m.t === 'ice' && m.id === 2 && m.hp === 0));
+  assert.ok(!world.map.boxes.some((q) => q.ice === 2) && world.map.boxes.some((q) => q.ice === 1));
+  assert.ok(canSee(world.map, [block.x + 2, 1.2, block.z], [block.x - 2, 1.2, block.z]));
+  assert.ok(!canSee(liveMap('frost'), [block.x + 2, 1.2, block.z], [block.x - 2, 1.2, block.z]), 'other games keep their own ice');
+  world.ice[2].backAt = Date.now() - 1;
+  await b.until(() => b.log.some((m) => m.t === 'ice' && m.id === 2 && m.hp === 90));
+  assert.ok(world.map.boxes.some((q) => q.ice === 2));
+  a.send({ t: 'leave' });
   b.send({ t: 'leave' });
 });
 

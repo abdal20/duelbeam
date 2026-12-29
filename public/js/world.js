@@ -1,6 +1,7 @@
 import { THREE, disposeTree, halo } from './scene.js';
 import { WEAPONS, FINISHES } from './rules.js';
-import { MAPS, EYE, SPEED, LANE_BOOST, JUMP, cleanMap, glide, laneAt, castShot, aimFrom, throwBomb, rollBomb, BOMB, CELL } from './world-map.js';
+import { EYE, liveMap, refreshIce, floorAt, SPEED, LANE_BOOST, JUMP, cleanMap, glide, laneAt, castShot, aimFrom, throwBomb, rollBomb, BOMB, CELL } from './world-map.js';
+import { ICE_HP } from './frost-map.js';
 import { buildArena } from './arena.js';
 import { makeFighter, dropFighter, poseFighter, arm } from './fighter.js';
 import { Flyers, sendFlying } from './flyers.js';
@@ -72,7 +73,9 @@ export class WorldGame {
     this.stick = { x: 0, y: 0 };
     this.feet = {
       stepped: (x, y, z, speed) => {
-        this.events.stepped(surfaceUnder(this.map, x, z, y), 0.55 * Math.min(1, speed / 4), [x, y, z]);
+        const kind = surfaceUnder(this.map, x, z, y);
+        this.effects.tread(kind, x, y, z, this.posing ?? 0, false);
+        this.events.stepped(kind, 0.55 * Math.min(1, speed / 4), [x, y, z]);
         if (speed > 3) this.effects.dust(x, y, z, 0.12);
       },
       landed: (x, y, z, power) => {
@@ -85,8 +88,8 @@ export class WorldGame {
 
   /* The same work as loadMap, split into real steps so the loading bar can show them. */
   async prepare(id, step) {
-    const next = MAPS[cleanMap(id)];
-    if (next === this.map) return;
+    if (cleanMap(id) === this.map?.id) return;
+    const next = liveMap(cleanMap(id));
     const paint = () => new Promise((done) => { requestAnimationFrame(() => setTimeout(done)); });
     this.clearMap();
     const { quality } = this.scene;
@@ -120,8 +123,8 @@ export class WorldGame {
   }
 
   loadMap(id, again = false) {
-    const next = MAPS[cleanMap(id)];
-    if (next === this.map && !again) return;
+    if (cleanMap(id) === this.map?.id && !again) return;
+    const next = again ? this.map : liveMap(cleanMap(id));
     const hidden = again ? [this.built?.items, this.built?.cells].map((list) => list?.map((v) => v.visible)) : [];
     this.clearMap();
     this.map = next;
@@ -131,6 +134,7 @@ export class WorldGame {
     this.built = buildArena(next, this.scene.renderer, this.preset);
     hidden[0]?.forEach((v, i) => { this.built.items[i].visible = v; });
     hidden[1]?.forEach((v, i) => { this.built.cells[i].visible = v; });
+    if (again) next.ice?.forEach((b) => this.built.ice.set(b.ice, next.standing.has(b.ice) ? 1 : 0));
     this.finishMap(next);
     this.scene.warm();
     this.events.mapped(next);
@@ -229,7 +233,8 @@ export class WorldGame {
     } else if (msg.t === 'pickups') {
       this.built.items.forEach((item, id) => { item.visible = !msg.off.includes(id); });
       this.built.cells.forEach((cell, id) => { cell.visible = !(msg.cells ?? []).includes(id); });
-    } else if (msg.t === 'cell') this.built.cells[msg.id].visible = true;
+    } else if (msg.t === 'ice') this.onIce(msg);
+    else if (msg.t === 'cell') this.built.cells[msg.id].visible = true;
     else if (msg.t === 'reload') {
       const other = this.others.get(msg.by);
       if (other && WEAPONS[msg.w]) {
@@ -280,6 +285,37 @@ export class WorldGame {
       this.cinema = null;
       this.events.again();
     }
+  }
+
+  /* The server decides how much of an ice wall is left. */
+  onIce({ id, hp, all }) {
+    if (!this.map.ice) return;
+    if (all) {
+      all.forEach((left, n) => {
+        this.built.ice.set(n, left / ICE_HP);
+        if (left) this.map.standing.add(n);
+        else this.map.standing.delete(n);
+      });
+      refreshIce(this.map);
+      return;
+    }
+    const block = this.map.ice[id];
+    const stood = this.map.standing.has(id);
+    this.built.ice.set(id, hp / ICE_HP);
+    if (hp && !stood) this.map.standing.add(id);
+    if (!hp && stood) {
+      this.map.standing.delete(id);
+      this.effects.breakIce(block);
+      this.events.heard('ice-break', Math.max(0.1, 1 - Math.hypot(block.x - this.x, block.z - this.z) / 34), [block.x, block.y + 1, block.z]);
+    }
+    refreshIce(this.map);
+  }
+
+  /* 1 inside a building or a tunnel, 0 outside. */
+  get sheltered() {
+    if (this.map.id !== 'frost') return 0;
+    if (this.y < -1) return 1;
+    return this.map.rooms.some(([x0, x1, z0, z1]) => this.x > x0 && this.x < x1 && this.z > z0 && this.z < z1) && this.y < 2.4 ? 0.65 : 0;
   }
 
   onSnap(msg) {
@@ -533,7 +569,7 @@ export class WorldGame {
       const e = t * t * (3 - 2 * t);
       const turn_ = Math.atan2(this.x, this.z) - (1 - e) * 1.5;
       const far = half * (0.95 - e * 0.2);
-      const start = new THREE.Vector3(Math.sin(turn_) * far, 13 - e * 4, Math.cos(turn_) * far);
+      const start = new THREE.Vector3(Math.sin(turn_) * far, (this.map.land ? 17 : 13) - e * 4, Math.cos(turn_) * far);
       const end = new THREE.Vector3(this.x, this.y + EYE, this.z);
       const near = Math.max(0, (t - 0.55) / 0.45) ** 2;
       camera.position.lerpVectors(start, end, near * (3 - 2 * near));
@@ -580,9 +616,24 @@ export class WorldGame {
     this.speed += (wanted - this.speed) * Math.min(1, dt * (this.grounded ? 12 : 5));
     const a = Math.atan2(sx, -sy);
     const heading = this.yaw - a;
-    const step = push > 0.12 ? this.speed * dt : 0;
+    let step = push > 0.12 ? this.speed * dt : 0;
     const falling = this.vy;
-    const flew = glide(this.map, this, -Math.sin(heading) * step + this.push.x * dt, -Math.cos(heading) * step + this.push.z * dt, dt);
+    /* On ice you keep your speed and turn slowly. Everywhere else you stop at once. */
+    const icy = this.map.iceAt?.(this.x, this.z) && this.y < 0.2 && this.y > -1;
+    const want = push > 0.12 ? [-Math.sin(heading) * this.speed, -Math.cos(heading) * this.speed] : [0, 0];
+    this.slip ??= [0, 0];
+    if (icy || (Math.hypot(...this.slip) > 0.4 && !this.grounded && this.slid)) {
+      const grip = ease(!this.grounded ? 0.4 : push > 0.12 ? 2.1 : 1.15, dt);
+      this.slip = this.slip.map((v, i) => v + (want[i] - v) * grip);
+      this.slid = true;
+      step = Math.hypot(...this.slip) * dt;
+    } else {
+      this.slip = want;
+      this.slid = false;
+    }
+    const [fromX, fromZ] = [this.x, this.z];
+    const flew = glide(this.map, this, this.slip[0] * dt + this.push.x * dt, this.slip[1] * dt + this.push.z * dt, dt);
+    if (icy && Math.hypot(this.x - fromX, this.z - fromZ) < step * 0.3) this.slip = this.slip.map((v) => v * 0.7);
     const fade = Math.exp(-dt * (this.grounded ? 9 : 1.4));
     this.push.x *= fade;
     this.push.z *= fade;
@@ -590,8 +641,14 @@ export class WorldGame {
     else if (this.grounded && falling < -5) this.events.landed(surfaceUnder(this.map, this.x, this.z, this.y));
     if (this.grounded && !flew) {
       const before = Math.floor(this.bob / 1.9);
-      this.bob += step;
-      if (Math.floor(this.bob / 1.9) !== before) this.events.stepped(surfaceUnder(this.map, this.x, this.z, this.y), 0.5);
+      this.bob += push > 0.12 ? step : 0;
+      const beat = Math.floor(this.bob / 1.9);
+      if (beat !== before) {
+        const kind = surfaceUnder(this.map, this.x, this.z, this.y);
+        this.events.stepped(kind, 0.5);
+        const s = beat % 2 ? 0.13 : -0.13;
+        this.effects.tread(kind, this.x + Math.cos(this.yaw) * s, this.y, this.z - Math.sin(this.yaw) * s, heading, this.scene.running);
+      }
       if (falling < -4) {
         this.drop = Math.min(1, -falling / 14);
         this.effects.dust(this.x, this.y, this.z, this.drop);
@@ -656,6 +713,15 @@ export class WorldGame {
     this.events.raining(this.built.weather.update(time, this.scene.tall));
     this.flyers.update(dt);
     this.built.sky.position.copy(camera.position);
+    if (this.map.id === 'frost') {
+      this.shade = (this.shade ?? 0) + (this.sheltered - (this.shade ?? 0)) * ease(4, dt);
+      this.scene.dim(this.shade);
+      if (this.alive && !film && time > (this.breathAt ?? 0) && this.sheltered < 0.5) {
+        this.breathAt = time + 3.4;
+        const way = aimFrom(this.yaw, this.pitch);
+        this.effects.breath(camera.position.x + way[0] * 0.75, camera.position.y - 0.3 + way[1] * 0.75, camera.position.z + way[2] * 0.75, this.yaw);
+      }
+    }
     const tall = this.scene.tall;
     this.built.glows.material.uniforms.tall.value = tall;
     this.effects.props.shove(this.x, this.z, this.y + 0.15, this.speed * 0.4, 0.55);
@@ -674,6 +740,11 @@ export class WorldGame {
     if (model.group.visible && model.tag.visible) model.tag.write(this.name(id), hp);
     model.mesh.castShadow = model.carry.castShadow = this.live;
     if (WEAPONS[other.gun]) arm(model, other.gun);
+    this.posing = spot.yaw ?? model.group.rotation.y;
+    if (this.map.id === 'frost' && far < 18 && y > -1 && !(flags & 4) && time > (other.breathAt ?? 0)) {
+      other.breathAt = time + 2.4 + Math.random() * 1.4;
+      this.effects.breath(x, y + 1.52, z, this.posing);
+    }
     poseFighter(model, this.map, spot, time, dt, id, far < 20 && model.group.visible ? this.feet : null);
   }
 

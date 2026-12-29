@@ -1,5 +1,6 @@
 import { ROOM, ROOM_CHOICES, WEAPON_SETS, BOT_LEVELS, cleanRoom } from './rules.js';
 import { MAPS } from './world-map.js';
+import { MapPicker } from './maps.js';
 import { drawIcons, icon } from './icons.js';
 import qrcode from '/vendor/qr/qrcode.mjs';
 
@@ -9,11 +10,7 @@ const make = (tag, props = {}, ...kids) => {
   el.append(...kids);
   return el;
 };
-export const MAP_INFO = {
-  harbor: { about: 'A wet dock at night, with bridges, gates and a tower to climb.', size: 'Large', people: '4 to 12 players', extras: 'Jump pads, gates, speed lane, rain' },
-  arena: { about: 'Brick halls in the desert. Short walks, quick fights.', size: 'Small', people: '2 to 6 players', extras: 'Jump pads, crates, low sun' },
-};
-const ORDER = ['mode', 'max', 'bots', 'level', 'goal', 'minutes', 'weapons', 'respawn', 'bombs', 'powerups', 'open'];
+const ORDER = ['mode', 'max', 'bots', 'level', 'goal', 'minutes', 'weapons', 'respawn', 'bombs', 'powerups', 'vote', 'open'];
 const RULES = {
   mode: { name: 'Players', list: ['mixed', 'people'], text: (v) => (v === 'people' ? 'Real players only' : 'Players and bots') },
   max: { name: 'Most players', list: ROOM_CHOICES.max, text: String },
@@ -23,7 +20,7 @@ const RULES = {
   minutes: { name: 'Time limit', list: ROOM_CHOICES.minutes, text: (v) => (v ? `${v} minutes` : 'No limit') },
   weapons: { name: 'Weapons', list: Object.keys(WEAPON_SETS), text: (v) => WEAPON_SETS[v] },
   respawn: { name: 'Come back after', list: ROOM_CHOICES.respawn, text: (v) => `${v} second${v === 1 ? '' : 's'}` },
-  bombs: { name: 'Energy bombs' }, powerups: { name: 'Power-ups' }, open: { name: 'Anyone can find it' },
+  bombs: { name: 'Energy bombs' }, powerups: { name: 'Power-ups' }, vote: { name: 'Vote for the next map' }, open: { name: 'Anyone can find it' },
 };
 
 /* One form for making a room and for changing it later in the lobby. */
@@ -63,17 +60,6 @@ export function rulesForm(root, { room, locked = false, named = false, onChange 
   root.replaceChildren(...rows);
 }
 
-export function mapCards(root, chosen, onPick) {
-  root.replaceChildren(...Object.values(MAPS).map((map) => {
-    const info = MAP_INFO[map.id];
-    const button = make('button', { type: 'button' }, make('b', { textContent: map.name }), make('small', { textContent: info.about }), make('small', { textContent: `${info.size} · ${info.people}` }));
-    button.style.backgroundImage = `url(/img/${map.id}.jpg)`;
-    button.setAttribute('aria-pressed', map.id === chosen);
-    button.onclick = () => onPick(map.id);
-    return button;
-  }));
-}
-
 export function drawQr(canvas, text) {
   if (canvas.dataset.text === text) return;
   canvas.dataset.text = text;
@@ -95,6 +81,11 @@ const seconds = (ms) => Math.max(0, Math.ceil(ms / 1000));
 export class RoomView {
   constructor({ send, link, play }) {
     Object.assign(this, { send, link, play });
+    this.picker = new MapPicker($('roomMap'), { onPick: (map) => {
+      if (this.state.quick) send({ t: 'vote', map });
+      else send({ t: 'set', room: { map } });
+      play('tap');
+    } });
     $('roomStart').onclick = () => {
       const { you, host, startsIn, list, quick } = this.state;
       const me = list.find((p) => p.id === you);
@@ -129,15 +120,9 @@ export class RoomView {
     }), ...Array.from({ length: Math.max(0, Math.min(room.max, Math.max(msg.least, 2)) - list.length) }, () => make('li', { className: 'empty' }, make('i'), make('span', { textContent: 'Waiting for a player' }))));
     const bots = room.mode === 'people' ? 0 : Math.min(room.bots, room.max - list.length);
     $('roomBots').lastElementChild.textContent = room.mode === 'people' ? 'Real players only. This room never gets bots.' : bots ? `${bots} bot${bots === 1 ? '' : 's'} will join (${BOT_LEVELS[room.level].toLowerCase()})` : 'No bots in this match';
-    const info = MAP_INFO[room.map];
-    $('roomMap').style.backgroundImage = `url(/img/${room.map}.jpg)`;
-    $('roomMap').firstElementChild.textContent = MAPS[room.map].name;
-    $('roomMap').lastElementChild.textContent = leads ? `${info.extras}. Tap to change.` : info.extras;
-    $('roomMap').onclick = leads ? () => {
-      const ids = Object.keys(MAPS);
-      this.send({ t: 'set', room: { map: ids[(ids.indexOf(room.map) + 1) % ids.length] } });
-      this.play('tap');
-    } : null;
+    this.picker.lock(!leads && !quick);
+    this.picker.show(room.map, msg.votes);
+    $('roomMapNote').textContent = quick ? 'Vote for the map you want. The most votes wins.' : leads ? 'Choose the map. Everyone sees it change.' : 'The host chooses the map.';
     if (!$('roomRules').contains(document.activeElement) || document.activeElement.tagName !== 'INPUT') {
       const focus = document.activeElement?.getAttribute?.('aria-label');
       rulesForm($('roomRules'), { room, locked: !leads, named: true, onChange: (next) => { this.send({ t: 'set', room: next }); this.play('tap'); } });

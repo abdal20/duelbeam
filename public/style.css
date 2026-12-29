@@ -123,14 +123,35 @@ h1 span:last-child { margin-left: .5em; color: var(--lime); }
 .rooms strong { font: var(--head); font-size: 22px; text-align: right; }
 .rooms strong small { display: block; font: 600 13px/1 Barlow, sans-serif; }
 .rooms .none { padding: 16px; background: var(--plate); color: var(--dim); }
-.maps { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.maps button, .map-now, #loading .shot { background-size: cover; background-position: center; }
-.maps button { min-height: 124px; padding: 10px 12px; display: grid; align-content: end; text-align: left; clip-path: var(--cut); isolation: isolate; }
-.maps button::before, .map-now::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(180deg, #0b0e1100 15%, #0b0e11e0 82%); }
-.maps button[aria-pressed=true]::after { content: ""; position: absolute; inset: 0; background: var(--lime); clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px), 0 0, 3px 3px, 3px calc(100% - 13px), 13px calc(100% - 3px), calc(100% - 3px) calc(100% - 3px), calc(100% - 3px) 13px, calc(100% - 13px) 3px, 3px 3px); }
-.maps b, .map-now b { font: var(--head); font-size: 23px; }
-.maps small, .map-now small { font-size: 13.5px; line-height: 1.15; }
-.map-now { position: relative; min-height: 104px; align-content: end; gap: 2px; isolation: isolate; }
+#loading .shot { background-size: cover; background-position: center; }
+.picker { display: grid; gap: 8px; }
+.picker .hero { position: relative; min-height: 212px; display: grid; align-items: end; overflow: hidden; clip-path: var(--cut); isolation: isolate; background: #0b0e11; }
+.picker .hero::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(180deg, #0b0e1100 26%, #0b0e11b8 62%, #0b0e11f0); }
+.picker .hero .shot { position: absolute; inset: 0; z-index: -2; background-size: cover; background-position: center; transform: scale(1.03); animation: drift 16s ease-in-out infinite alternate; }
+@keyframes drift { from { transform: scale(1.03); } to { transform: scale(1.12) translate(-1.6%, -1.2%); } }
+.picker .hero > div { padding: 12px 14px 13px; display: grid; gap: 5px; }
+.picker .hero b { font: var(--head); font-size: 31px; line-height: .95; }
+.picker .hero p { font-size: 15.5px; line-height: 1.2; max-width: 34em; }
+.picker ul { list-style: none; padding: 0; margin-top: 3px; display: flex; flex-wrap: wrap; gap: 4px; }
+.picker li { padding: 3px 8px 4px; font-size: 13.5px; line-height: 1.1; background: #1b2229e6; }
+.picker li.key { color: #11150a; background: var(--lime); font-weight: 700; }
+.pick { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
+.pick[hidden], .vote[hidden] { display: none; }
+.pick button { min-height: 78px; padding: 0; display: grid; align-content: end; text-align: left; overflow: hidden; clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%); isolation: isolate; background: #0b0e11; transition: transform .18s cubic-bezier(.2,.8,.2,1); }
+.pick button > i { position: absolute; inset: 0; z-index: -1; background-size: cover; background-position: center; filter: brightness(.62) saturate(.8); transition: filter .25s, transform .35s cubic-bezier(.2,.8,.2,1); }
+.pick button.any > i { background-size: 34% 100%; background-position: 0 0, 50% 0, 100% 0; background-repeat: no-repeat; }
+.pick span { padding: 14px 8px 7px; font: var(--head); font-size: 16.5px; line-height: 1; background: linear-gradient(180deg, #0b0e1100, #0b0e11d9 60%); }
+.pick em { font: 700 13px/1 Barlow, sans-serif; padding: 0 8px 7px; background: #0b0e11d9; color: var(--lime); }
+.pick em:empty { display: none; }
+.pick button[aria-checked=true] { transform: translateY(-3px); box-shadow: inset 0 0 0 3px var(--lime); }
+.pick button[aria-checked=true] > i { filter: none; transform: scale(1.08); }
+.pick button[aria-checked=true] span { color: var(--lime); }
+.pick button::after { content: ""; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 0 0 var(--lime); transition: box-shadow .2s; }
+.pick button[aria-checked=true]::after { box-shadow: inset 0 0 0 3px var(--lime); }
+.vote { display: grid; gap: 6px; }
+.vote .hero { display: none; }
+.vote .pick button { min-height: 62px; }
+.map-side { display: grid; gap: 8px; align-content: start; }
 .rules-form { display: grid; gap: 2px; }
 .rules-form > div { display: grid; grid-template-columns: minmax(6.8em, .8fr) 1.2fr; align-items: center; gap: 10px; min-height: 44px; padding: 0 4px 0 12px; background: var(--plate); }
 .rules-form > div > span { line-height: 1.1; }
@@ -440,9 +461,11 @@ body.editing .screen, body.editing #settings { display: none !important; }
   #home .menu { width: min(46vw, 430px); margin: auto 0 0; }
   .split { grid-template-columns: 1fr 1fr; }
   #worlds > .page[data-page=private] { grid-template-columns: 1fr 1.2fr; }
-  #worlds > .page[data-page=private] .maps { grid-template-columns: 1fr; }
   #worlds > .page[data-page=private] .go { grid-column: 1 / -1; }
-  .maps button { min-height: 108px; }
+  #worlds > .page[data-page=online] { grid-template-columns: 1.1fr 1fr; }
+  #worlds > .page[data-page=online] > :is(.line:first-child, #mapWish) { grid-column: 1; }
+  #worlds > .page[data-page=online] > #mapWish { grid-row: 2 / span 3; }
+  #worlds > .page[data-page=online] > :is(#quickMatch, .choice) { grid-column: 2; }
   .code-form { padding-top: 0; }
   #armory { display: none; grid-template: auto 1fr auto / minmax(0, 1fr) min(47vw, 440px); gap: 8px 18px; background: linear-gradient(270deg, #0b0e11ee, #0b0e11b0 44%, #0b0e1100 62%); }
   [data-screen=armory] #armory { display: grid; }
@@ -500,3 +523,10 @@ body.editing .screen, body.editing #settings { display: none !important; }
 }
 body.calm *, body.calm *::before, body.calm *::after { animation-duration: .01s !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: .01s !important; }
 body.calm #playOpen::after { display: none; }
+@media (max-height: 520px) {
+  .pick { order: -1; }
+  .pick button { min-height: 58px; }
+  .picker .hero { min-height: 128px; }
+  .picker .hero p, .vote h3 { display: none; }
+  .picker .hero b { font-size: 25px; }
+}

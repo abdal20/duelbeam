@@ -744,7 +744,7 @@ export class Scene {
       this.post?.dispose();
       this.post = null;
     }
-    const reflect = post && this.built?.harbor ? preset.mirror : 0;
+    const reflect = post && this.built?.reflects ? preset.mirror : 0;
     if (this.mirror && (!reflect || this.mirror.shared !== this.built.shared)) {
       this.mirror.shared.mirrorOn.value = 0;
       this.mirror.dispose();
@@ -774,6 +774,13 @@ export class Scene {
     }
     this.renderer.toneMappingExposure = built ? built.theme.exposure : 1.15;
     this.resize();
+  }
+
+  /* Makes the hands and weapon darker inside buildings and tunnels. */
+  dim(shade) {
+    const { scene, key } = this.lights.find((l) => l.scene !== this.world);
+    scene.environmentIntensity = this.built.theme.ambient * 1.25 * (1 - shade * 0.62);
+    key.intensity = Math.min(3.4, this.built.theme.sunPower * 0.9) * (1 - shade * 0.85);
   }
 
   warm() {

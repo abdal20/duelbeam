@@ -52,7 +52,9 @@
   <div class="tabs" id="playTabs" role="tablist"><button type="button" role="tab" data-tab="online" data-icon="globe">Online</button><button type="button" role="tab" data-tab="private" data-icon="lock">Create room</button><button type="button" role="tab" data-tab="code" data-icon="copy">Join</button></div>
   <p class="note" id="playNote" role="status"></p>
   <div class="page" data-page="online">
-    <button class="go" id="quickMatch" type="button" data-icon="boost"><b>Quick match</b><small>Joins the busiest game right now</small></button>
+    <div class="line"><h3>Map</h3></div>
+    <div id="mapWish"></div>
+    <button class="go" id="quickMatch" type="button" data-icon="boost"><b>Quick match</b><small>Joins the busiest game on your map</small></button>
     <div class="choice">
       <button id="worldPeople" type="button" data-icon="people"><b>Real players only</b><small>Never any bots. You wait until someone joins.</small></button>
       <button id="worldOnline" type="button" data-icon="robot"><b>Real players and bots</b><small>Starts right away. Bots fill the empty places.</small></button>
@@ -62,7 +64,7 @@
     <p class="fine">Online, everyone gets a made-up name, and there is no chat.</p>
   </div>
   <div class="page" data-page="private">
-    <div id="mapCards" class="maps" role="group" aria-label="Map"></div>
+    <div class="map-side"><div class="line"><h3>Map</h3></div><div id="mapCards"></div></div>
     <div id="roomForm" class="rules-form"></div>
     <button class="go" id="roomCreate" type="button" data-icon="check"><b>Create room</b><small>Then invite friends or start with bots</small></button>
   </div>
@@ -85,7 +87,9 @@
       <p id="roomBots" class="bots" data-icon="robot"><span></span></p>
     </div>
     <div>
-      <div class="card map-now" id="roomMap"><b></b><small></small></div>
+      <div class="line"><h3>Map</h3></div>
+      <div id="roomMap"></div>
+      <p class="fine" id="roomMapNote"></p>
       <div id="roomRules" class="rules-form"></div>
     </div>
   </div>
@@ -195,6 +199,7 @@
     <div><small id="resKind"></small><h2 id="resTitle"></h2><p id="resText"></p><div id="resStats" class="nums"></div><ul id="resBadges" class="badges"></ul><div class="card gain"><span class="rank" id="resRank"></span><div><div class="line"><b id="resXp"></b><span id="resCoins" class="balance"><i class="coin"></i><b></b></span></div><div class="xp"><i id="resBar"></i></div></div></div></div>
     <div><h3>Scoreboard</h3><ol id="resBoard" class="scores"></ol></div>
   </div>
+  <div id="resVote" class="vote" hidden><h3>Vote for the next map</h3><div id="voteMaps"></div></div>
   <footer class="foot"><p class="note" id="resNote" role="status"></p><div class="three"><button class="go" id="resAgain" type="button" data-icon="reload"><b>Play again</b></button><button id="resLobby" type="button" data-icon="people">Back to lobby</button><button class="leave" type="button" data-icon="close">Leave</button></div></footer>
 </section>
 

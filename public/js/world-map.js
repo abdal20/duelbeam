@@ -1,3 +1,5 @@
+import { FROST } from './frost-map.js';
+
 export const EYE = 1.55;
 export const RADIUS = 0.4;
 export const TALL = 1.7;
@@ -69,7 +71,21 @@ const HARBOR = {
   lanes: spin([{ x: 0, z: 19, w: 3, d: 15 }]),
 };
 
-export const MAPS = { arena: ARENA, harbor: HARBOR };
+export const MAPS = { arena: ARENA, harbor: HARBOR, frost: FROST };
+/* How high the bare ground is. Only maps with hills or tunnels have a land function. */
+export const floorAt = (map, x, z) => (map.land ? map.land(x, z) : 0);
+/* A world's own copy of a map, with the ice walls that are standing right now. */
+export const liveMap = (id) => {
+  const map = { ...MAPS[id] };
+  map.still = map.boxes;
+  map.standing = new Set((map.ice ?? []).map((b) => b.ice));
+  Object.defineProperties(map, { nodes: { get: () => MAPS[id].nodes }, links: { get: () => MAPS[id].links } });
+  refreshIce(map);
+  return map;
+};
+export function refreshIce(map) {
+  if (map.ice) map.boxes = [...map.still, ...map.ice.filter((b) => map.standing.has(b.ice))];
+}
 export const cleanMap = (id) => (typeof id === 'string' && Object.hasOwn(MAPS, id) ? id : 'arena');
 
 export function settle(map, x, z, y = 0) {
@@ -107,7 +123,7 @@ export function settle(map, x, z, y = 0) {
 const over = (b, x, z, pad) => Math.abs(x - b.x) < b.w / 2 + pad && Math.abs(z - b.z) < b.d / 2 + pad;
 
 export function groundAt(map, x, z, y) {
-  let best = 0;
+  let best = floorAt(map, x, z);
   for (const b of map.boxes) {
     const top = b.y + b.h;
     if (top > best && top <= y + STEP + 0.001 && over(b, x, z, 0.22)) best = top;
@@ -131,7 +147,8 @@ export function glide(map, body, dx, dz, dt) {
       }
     }
   }
-  body.grounded = y <= floor && body.vy <= 0;
+  const held = map.land && body.grounded && body.vy <= 0 && y - floor < 0.34;
+  body.grounded = held || (y <= floor && body.vy <= 0);
   if (body.grounded) {
     y = floor;
     body.vy = 0;
@@ -160,9 +177,9 @@ export function rollBomb(map, b, dt) {
     for (const [axis, speed] of [['x', 'vx'], ['z', 'vz'], ['y', 'vy']]) {
       const before = b[axis];
       b[axis] += b[speed] * t;
-      const out = axis === 'y' ? b.y < size : Math.abs(b[axis]) > map.half - size;
+      const out = axis === 'y' ? b.y < floorAt(map, b.x, b.z) + size : Math.abs(b[axis]) > map.half - size;
       if (!out && !inside()) continue;
-      b[axis] = before;
+      b[axis] = out && axis === 'y' && map.land ? Math.max(before, floorAt(map, b.x, b.z) + size) : before;
       b[speed] *= -0.48;
       if (axis !== 'y') continue;
       b.vx *= 0.72;
@@ -195,9 +212,39 @@ export function blastAt(map, spot, target, radius) {
   return 1 - Math.max(0, far - 0.9) / (radius - 0.9) * 0.75;
 }
 
+/* Follows a ray over the hills and finds where it goes into the ground. */
+function landHit(map, from, dir, limit) {
+  const edge = map.half + 3;
+  let clear = 0;
+  for (let t = 0.35; t < limit; t += 0.6) {
+    const [x, y, z] = [from[0] + dir[0] * t, from[1] + dir[1] * t, from[2] + dir[2] * t];
+    if (Math.abs(x) > edge || Math.abs(z) > edge || (y > map.high && dir[1] >= 0)) return limit;
+    if (y > map.high || y > map.land(x, z)) {
+      clear = t;
+      continue;
+    }
+    let [a, b] = [clear, t];
+    for (let i = 0; i < 6; i += 1) {
+      const m = (a + b) / 2;
+      if (from[1] + dir[1] * m > map.land(from[0] + dir[0] * m, from[2] + dir[2] * m)) a = m;
+      else b = m;
+    }
+    return b;
+  }
+  return limit;
+}
+
+/* Which ice wall a shot ends on, if any. */
+export function iceHit(map, from, dir, reach) {
+  if (!map.ice) return null;
+  const p = [0, 1, 2].map((i) => from[i] + dir[i] * reach);
+  return map.ice.find((b) => map.standing?.has(b.ice) && Math.abs(p[0] - b.x) < b.w / 2 + 0.05 && Math.abs(p[2] - b.z) < b.d / 2 + 0.05 && p[1] > b.y - 0.05 && p[1] < b.y + b.h + 0.05) ?? null;
+}
+
 export function wallAt(map, from, dir, limit = 90) {
   let best = limit;
-  if (dir[1] < 0) best = Math.min(best, from[1] / -dir[1]);
+  if (map.land) best = landHit(map, from, dir, limit);
+  else if (dir[1] < 0) best = Math.min(best, from[1] / -dir[1]);
   for (const b of map.boxes) {
     const low = [b.x - b.w / 2, b.y, b.z - b.d / 2];
     const high = [b.x + b.w / 2, b.y + b.h, b.z + b.d / 2];
@@ -253,21 +300,67 @@ export function castShot(map, from, dir, targets, assist = 1) {
 export const openPath = (map, a, b) => {
   const far = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
   const [ox, oz] = [((b[1] - a[1]) / far) * 0.42, (-(b[0] - a[0]) / far) * 0.42];
+  const [low, high] = [(a[2] ?? 0) + 0.7, (b[2] ?? 0) + 0.7];
+  if (map.land) return [-1, 1].every((s) => canSee(map, [a[0] + ox * s, low, a[1] + oz * s], [b[0] + ox * s, high, b[1] + oz * s]));
   return [-1, 1].every((s) => canSee(map, [a[0] + ox * s, 0.5, a[1] + oz * s], [b[0] + ox * s, 0.5, b[1] + oz * s]));
 };
 
-for (const map of Object.values(MAPS)) {
+/* Tries to walk in a straight line, the way a player would, and says if it works. */
+function stroll(map, a, b) {
+  let [x, z, y] = a;
+  const far = Math.hypot(b[0] - x, b[1] - z);
+  const count = Math.ceil(far / 0.24);
+  const [mx, mz] = [(x + b[0]) / 2, (z + b[1]) / 2];
+  const [rx, rz] = [Math.abs(x - b[0]) / 2 + 1, Math.abs(z - b[1]) / 2 + 1];
+  const near = { ...map, boxes: map.boxes.filter((q) => Math.abs(q.x - mx) < q.w / 2 + rx && Math.abs(q.z - mz) < q.d / 2 + rz) };
+  const [dx, dz] = [(b[0] - x) / count, (b[1] - z) / count];
+  for (let i = 0; i < count; i += 1) {
+    const [nx, nz] = settle(near, x + dx, z + dz, y);
+    if (Math.hypot(nx - x - dx, nz - z - dz) > 0.02) return false;
+    const next = groundAt(near, nx, nz, y);
+    if (Math.abs(next - y) > 0.45) return false;
+    [x, z, y] = [nx, nz, next];
+  }
+  return Math.abs(y - b[2]) < 0.3;
+}
+
+/* Places bots can walk to, and which of them connect. Only the server needs this, so it is made on first use. */
+function footpaths(map) {
   const spots = [];
-  for (let x = -map.half + 2; x <= map.half - 2; x += 4) {
-    for (let z = -map.half + 2; z <= map.half - 2; z += 4) {
-      const [sx, sz] = settle(map, x, z);
-      const near = Math.hypot(sx - x, sz - z) < 0.6 ? [sx, sz] : null;
-      if (near && !map.pads.some((p) => Math.hypot(p.x - sx, p.z - sz) < 1.2) && !map.warps.some((w) => Math.hypot(w.x - sx, w.z - sz) < 1.4)) spots.push(near);
+  const gap = map.land ? 4.6 : 4;
+  const busy = (x, z, y) => map.pads.some((p) => Math.abs(p.y - y) < 1 && Math.hypot(p.x - x, p.z - z) < 1.2) || map.warps.some((w) => y < 1 && Math.hypot(w.x - x, w.z - z) < 1.4);
+  for (let x = -map.half + 2; x <= map.half - 2; x += gap) {
+    for (let z = -map.half + 2; z <= map.half - 2; z += gap) {
+      if (!map.land) {
+        const [sx, sz] = settle(map, x, z);
+        if (Math.hypot(sx - x, sz - z) < 0.6 && !busy(sx, sz, 0)) spots.push([sx, sz]);
+        continue;
+      }
+      for (const start of [map.low, 0.6]) {
+        const y = groundAt(map, x, z, start);
+        if (start < 0 && y > -1) continue;
+        const [sx, sz] = settle(map, x, z, y);
+        if (Math.hypot(sx - x, sz - z) < 0.9 && !busy(sx, sz, y) && !spots.some((p) => Math.hypot(p[0] - sx, p[1] - sz) < 1.4 && Math.abs(p[2] - y) < 1)) spots.push([sx, sz, groundAt(map, sx, sz, y + 0.2)]);
+      }
     }
   }
-  map.links = spots.map((a) => spots.map((b, i) => i).filter((i) => {
-    const far = Math.hypot(spots[i][0] - a[0], spots[i][1] - a[1]);
-    return far > 1 && far < 13 && openPath(map, a, spots[i]);
-  }));
-  map.nodes = spots;
+  for (const p of map.ways ?? []) spots.push([p[0], p[1], groundAt(map, p[0], p[1], p[2] + 0.2)]);
+  const links = map.land
+    ? spots.map((a) => spots.map((b, i) => i).filter((i) => {
+      const far = Math.hypot(spots[i][0] - a[0], spots[i][1] - a[1]);
+      return far > 0.5 && far < 8.5 && stroll(map, a, spots[i]) && stroll(map, spots[i], a);
+    }))
+    : spots.map((a) => spots.map((b, i) => i).filter((i) => {
+      const far = Math.hypot(spots[i][0] - a[0], spots[i][1] - a[1]);
+      return far > 1 && far < 13 && openPath(map, a, spots[i]);
+    }));
+  return { nodes: spots, links };
+}
+const paths = new Map();
+for (const map of Object.values(MAPS)) {
+  const made = () => {
+    if (!paths.has(map.id)) paths.set(map.id, footpaths(map.ice ? { ...map, boxes: [...map.boxes, ...map.ice] } : map));
+    return paths.get(map.id);
+  };
+  Object.defineProperties(map, { nodes: { get: () => made().nodes }, links: { get: () => made().links } });
 }

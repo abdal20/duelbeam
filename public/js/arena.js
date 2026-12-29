@@ -1,6 +1,8 @@
 import { THREE, halo } from './scene.js';
 import { surface, dress, Shape, AIR } from './surfaces.js';
 import { Weather } from './weather.js';
+import { LAKE } from './frost-map.js';
+import { WINTER_SKY, WINTER_KINDS, winterFloor, winterSpots, buildWinter } from './frost.js';
 
 const rgb = (hex) => new THREE.Color(hex);
 const matrix = (x, y, z, sx = 1, sy = sx, sz = sx, ry = 0, rx = 0, rz = 0) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz, 'YXZ')), new THREE.Vector3(sx, sy, sz));
@@ -63,6 +65,11 @@ const THEMES = {
     floor: { surface: 'slab', tint: 0xd8a986, rough: 1, tile: 4 }, rim: 0xb98a72,
     lights: [[4.6, '#c8ff2e'], [10.6, '#58c8ff']],
     kinds: { core: ['block', 0xa9848a, 0xd8ff3e], wall: ['block', 0xd6a888, 0x7fd4ff], crate: ['crate', 0xffd2a0, 0], pillar: ['panel', 0x8a6f8f, 0xff6fb5] },
+  },
+  frost: {
+    sky: WINTER_SKY, sun: [-0.66, 0.36, 0.52], sunColor: 0xffe0c2, sunPower: 5.9, ambient: 0.8, exposure: 0.88,
+    air: [0.5, 0.57, 0.68], airGlow: [0.42, 0.27, 0.14], airShape: [20, 0.0046, 0.03], wet: 0, stars: 0, rays: 0.5, usual: 0.42,
+    lights: [], kinds: WINTER_KINDS, cold: 1,
   },
   harbor: {
     sky: AURORA_SKY, sun: [0.55, 0.62, -0.56], sunColor: 0xa9d2ff, sunPower: 2.1, ambient: 2, exposure: 1.25,
@@ -128,15 +135,18 @@ function bakeFloor(map, theme, spots) {
       ctx.fillRect(at(x - w / 2) - size * 2, at(z - d / 2), w * scale, d * scale);
     };
     for (const b of map.boxes) {
-      if (b.y > 4) continue;
+      if (b.y > 4 || b.y + b.h < 0.2) continue;
       const lifted = b.y > 0.5;
       spread(b.x, b.z, b.w, b.d, lifted ? 3 : 0.7, lifted ? 0.45 : 0.75);
       if (!lifted) spread(b.x, b.z, b.w, b.d, Math.min(3, b.h * 1.1), 0.5);
     }
     for (const s of [-1, 1]) {
+      if (theme.cold) break;
       spread(0, s * (map.half + 0.6), wide, 1.2, 1.6, 0.7);
       spread(s * (map.half + 0.6), 0, 1.2, wide, 1.6, 0.7);
     }
+    ctx.shadowColor = 'transparent';
+    if (theme.cold) winterFloor(ctx, at, scale);
   });
   const light = draw((ctx) => {
     ctx.fillStyle = '#000';
@@ -269,13 +279,13 @@ function decalMesh(map, id, shared) {
     shape.index.push(ids[0], ids[1], ids[2], ids[0], ids[2], ids[3]);
   };
   const flat = (tile, x, y, z, size, turn = 0, tint) => stamp(tile, new THREE.Vector3(x, y + 0.013 + random() * 0.004, z), new THREE.Vector3(Math.cos(turn), 0, Math.sin(turn)), new THREE.Vector3(Math.sin(turn), 0, -Math.cos(turn)), size, size, tint);
-  map.pads.forEach((p) => flat(0, p.x, p.y, p.z, 3));
-  for (let i = 0; i < map.half * 1.3; i += 1) flat(9 + (i % 3), (random() - 0.5) * map.half * 1.9, 0, (random() - 0.5) * map.half * 1.9, 2 + random() * 4, random() * 7);
-  [[0.62, 0.62], [-0.62, 0.62], [-0.62, -0.62], [0.62, -0.62]].forEach(([x, z], i) => {
+  map.pads.forEach((p) => flat(0, p.x, p.y + (id === 'frost' ? 0.09 : 0), p.z, 3));
+  if (id !== 'frost') for (let i = 0; i < map.half * 1.3; i += 1) flat(9 + (i % 3), (random() - 0.5) * map.half * 1.9, 0, (random() - 0.5) * map.half * 1.9, 2 + random() * 4, random() * 7);
+  if (id !== 'frost') [[0.62, 0.62], [-0.62, 0.62], [-0.62, -0.62], [0.62, -0.62]].forEach(([x, z], i) => {
     const spot = [x * map.half, z * map.half];
     if (!map.boxes.some((b) => Math.abs(b.x - spot[0]) < b.w / 2 + 1.6 && Math.abs(b.z - spot[1]) < b.d / 2 + 1.6)) flat(5 + i, spot[0], 0, spot[1], 3.2, 0, 0xb8b0a6);
   });
-  flat(13, 0, 1.1 + (id === 'harbor' ? 2.1 : 0), 1.7, 1.4);
+  if (id !== 'frost') flat(13, 0, 1.1 + (id === 'harbor' ? 2.1 : 0), 1.7, 1.4);
   let count = 0;
   for (const b of map.boxes) {
     if (!['lime', 'pink', 'orange', 'blue'].includes(b.kind)) continue;
@@ -694,21 +704,24 @@ export function buildArena(map, renderer, preset) {
   const sunWay = new THREE.Vector3(...theme.sun).normalize();
   const sky = makeSky(renderer, map.id, theme, Math.min(preset.sky, renderer.capabilities.maxTextureSize), sunWay);
   const harbor = map.id === 'harbor';
+  const frost = map.id === 'frost';
 
   const lamps = harbor
     ? [-0.72, -0.24, 0.24, 0.72].flatMap((p) => [[p * half, -half - 0.35, 0], [p * half, half + 0.35, Math.PI], [-half - 0.35, p * half, Math.PI / 2], [half + 0.35, p * half, -Math.PI / 2]])
     : [];
   const spots = [
     ...map.pads.map((p) => [p.x, p.z, 4.2, 0xffa020, 0.8]),
-    ...map.cells.map((c) => [c.x, c.z, 3.2, 0xff7a30, 0.42]),
+    ...(frost ? winterSpots() : []),
+    ...map.cells.filter((c) => c.y > -1).map((c) => [c.x, c.z, 3.2, 0xff7a30, 0.42]),
     ...map.warps.map((w) => [w.x, w.z, 5, w.x ? 0x4fbcff : 0xff4fa5, 0.9]),
-    ...map.pickups.map((p) => [p.x, p.z, 3, { heal: 0x4dff90, charge: 0xffc820, mega: 0xff4fa5 }[p.kind], 0.5]),
+    ...map.pickups.filter((p) => p.y > -1).map((p) => [p.x, p.z, 3, { heal: 0x4dff90, charge: 0xffc820, shield: 0x3aa8ff, mega: 0xff4fa5 }[p.kind], 0.5]),
     ...lamps.map(([x, z, turn]) => [x + Math.sin(turn) * 2, z + Math.cos(turn) * 2, 9.5, 0xffb872, 0.85]),
   ];
   const baked = bakeFloor(map, theme, spots);
   const shared = {
-    mirrorMap: { value: null }, mirrorMatrix: { value: new THREE.Matrix4() }, mirrorOn: { value: 0 }, rainNow: { value: 0 }, airTime: { value: 0 },
+    mirrorMap: { value: null }, mirrorMatrix: { value: new THREE.Matrix4() }, mirrorOn: { value: 0 }, rainNow: { value: 0 }, snowNow: { value: 0 }, mirrorY: { value: 0 }, airTime: { value: 0 },
     bakedLight: { value: baked.light }, bakedShade: { value: baked.shade }, bakedSize: { value: baked.wide }, skyMap: { value: sky.map }, sunWay: { value: sunWay },
+    rooms: { value: [0, 1, 2, 3].map((i) => { const [x0, x1, z0, z1] = map.rooms?.[i] ?? [900, 900, 900, 900]; return new THREE.Vector4((x0 + x1) / 2, (z0 + z1) / 2, (x1 - x0) / 2, (z1 - z0) / 2); }) }, roomTop: { value: [3.7, 3.5, 4.7, 3.1] },
     airColor: { value: new THREE.Vector3(...theme.air) }, airGlow: { value: new THREE.Vector3(...theme.airGlow) }, airShape: { value: new THREE.Vector3(...theme.airShape) },
   };
 
@@ -727,8 +740,9 @@ export function buildArena(map, renderer, preset) {
   const material = (name, options = {}) => {
     const { color, normal, packed } = surface(name, preset.texture, preset.anisotropy);
     const m = new THREE.MeshStandardMaterial({ map: color, normalMap: normal, roughnessMap: packed, metalnessMap: packed, roughness: 1, metalness: 1, vertexColors: true, ...options });
-    return dress(m, shared, { deep: { block: 0.075, crate: 0.05, container: 0.05 }[name] ?? 0, steps: preset.deep });
+    return dress(m, shared, { deep: { block: 0.075, crate: 0.05, container: 0.05 }[name] ?? 0, steps: preset.deep, cold: theme.cold ?? 0 });
   };
+  const makeFloor = () => {
   const floorShape = new Shape();
   floorShape.tint.set(theme.floor.tint);
   const corner = [[-1, -1], [-1, 1], [1, 1], [1, -1]].map(([x, z]) => floorShape.point(x * (half + 1), 0, z * (half + 1), 0, 1, 0, (x * (half + 1)) / theme.floor.tile, (z * (half + 1)) / theme.floor.tile));
@@ -738,6 +752,8 @@ export function buildArena(map, renderer, preset) {
   floor.receiveShadow = true;
   floor.layers.set(1);
   group.add(floor);
+  };
+  if (!frost) makeFloor();
 
   const shapes = {};
   const put = (name, options) => (shapes[name] ??= new Shape()).box(options);
@@ -751,9 +767,11 @@ export function buildArena(map, renderer, preset) {
     }
   };
   for (const b of map.boxes) {
+    if (!theme.kinds[b.kind]) continue;
     const [name, tint, edge] = theme.kinds[b.kind];
     const shift = new THREE.Color(tint).offsetHSL((random() - 0.5) * 0.015, (random() - 0.5) * 0.08, (random() - 0.5) * 0.05);
-    put(name, { ...b, bevel: name === 'block' ? 0.05 : name === 'crate' ? 0.025 : 0.04, tint: shift, uv: name === 'crate' ? 'face' : name === 'container' ? 'container' : 'world', tile: name === 'block' ? 2.4 : 2 });
+    const sunk = frost && ['vault', 'concrete'].includes(b.kind) && b.y + b.h < 0.05 ? 0.14 : 0;
+    put(name, { ...b, h: b.h - sunk, bevel: name === 'block' ? 0.05 : name === 'crate' ? 0.025 : 0.04, tint: shift, uv: name === 'crate' ? 'face' : name === 'container' ? 'container' : 'world', tile: name === 'block' ? 2.4 : 2 });
     if (edge) trace(b, edge);
     if (name === 'container') {
       for (const sx of [-1, 1]) for (const sz of [-1, 1]) put('panel', { x: b.x + sx * (b.w / 2 - 0.05), z: b.z + sz * (b.d / 2 - 0.05), y: b.y, w: 0.13, h: b.h + 0.012, d: 0.13, bevel: 0.015, tint: shift.clone().multiplyScalar(0.6) });
@@ -825,7 +843,7 @@ export function buildArena(map, renderer, preset) {
     strips.box({ x: sx - 17.6, z: sz, y: 11.8, w: 0.1, h: 0.7, d: 7.4, tint: 0xffd9a0, power: 1.1 });
     const paints = [0x7fae2a, 0xd0528f, 0xe0702c, 0x2f86c9, 0xb9b2a4];
     for (let i = 0; i < 5; i += 1) for (let k = -1; k <= 1; k += 1) for (let y = 0; y < 1 + Math.floor(random() * 3); y += 1) put('container', { x: sx - 14 + i * 6.3, z: sz + k * 2.2, y: 3.2 + y * 2.4, w: 6, h: 2.35, d: 2.1, tint: paints[Math.floor(random() * 5)], uv: 'container' });
-  } else {
+  } else if (!frost) {
     for (const s of [-1, 1]) {
       const [long, off] = [half * 2 + 2, s * (half + 0.5)];
       put('block', { x: 0, z: off, y: -1, w: long, h: 4.4, d: 1, tint: theme.rim, tile: 2.4, bevel: 0.06 });
@@ -845,9 +863,14 @@ export function buildArena(map, renderer, preset) {
     }
   }
 
+  const moving = [];
+  const glows = new Glows(map.cells.length + map.pickups.length + map.warps.length + map.pads.length + lamps.length + 60, shared);
+  group.add(glows.points);
+  const ice = frost ? buildWinter({ map, group, shapes, put, strips, material, shared, preset, random, glows, moving }) : null;
+
   const skins = {
     block: { metalness: 0, metalnessMap: null, normalScale: new THREE.Vector2(1, 1) },
-    hull: null,
+    hull: null, slab: { metalness: 0, metalnessMap: null }, rock: { metalness: 0, metalnessMap: null }, planks: { metalness: 0, metalnessMap: null },
   };
   for (const [name, shape] of Object.entries(shapes)) {
     const mesh = new THREE.Mesh(shape.build(), material(name === 'hull' ? 'panel' : name, skins[name] ?? {}));
@@ -857,7 +880,6 @@ export function buildArena(map, renderer, preset) {
   group.add(new THREE.Mesh(strips.build(), neon(harbor ? 1.9 : 1.5)));
   group.add(decalMesh(map, map.id, shared));
 
-  const moving = [];
   if (harbor) {
     group.add(skyline(theme, half, shared, random));
     const sea = ocean(half, shared, preset.waves);
@@ -885,7 +907,7 @@ export function buildArena(map, renderer, preset) {
       beams.mesh.renderOrder = 3;
       group.add(beams.mesh);
     }
-  } else {
+  } else if (!frost) {
     const land = desert(half, shared, preset.detail);
     const trees = palms(half, shared, random, preset.detail);
     const flags = banners(half, shared);
@@ -907,8 +929,6 @@ export function buildArena(map, renderer, preset) {
     heavens.add(stars);
   }
 
-  const glows = new Glows(map.cells.length + map.pickups.length + map.warps.length + map.pads.length + lamps.length + 12, shared);
-  group.add(glows.points);
   lamps.forEach(([x, z, turn]) => glows.add(x + Math.sin(turn) * 1.5, 5.36, z + Math.cos(turn) * 1.5, 0xffb060, 2.6, 0.5));
 
   const plateShape = new Shape().add(new THREE.CylinderGeometry(0.95, 1.08, 0.07, 36), matrix(0, 0.035, 0), 0x39333f).add(new THREE.CylinderGeometry(0.52, 0.56, 0.05, 28), matrix(0, 0.085, 0), 0x6d6573);
@@ -916,8 +936,9 @@ export function buildArena(map, renderer, preset) {
   const discs = new Flock(new THREE.RingGeometry(0.6, 0.86, 44).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffa828).multiplyScalar(2.2), toneMapped: false }), map.pads.length);
   const hoops = new Flock(new THREE.TorusGeometry(0.72, 0.022, 6, 40).rotateX(Math.PI / 2), additive(0xffffff, 1), map.pads.length * 3);
   map.pads.forEach((p, i) => {
-    plates.set(i, p.x, p.y, p.z, 1);
-    discs.set(i, p.x, p.y + 0.082, p.z, 1);
+    const up = frost ? 0.07 : 0;
+    plates.set(i, p.x, p.y + up, p.z, 1);
+    discs.set(i, p.x, p.y + up + 0.082, p.z, 1);
     glows.add(p.x, p.y + 0.3, p.z, 0xffa020, 2.6, 0.28);
   });
   plates.mesh.receiveShadow = true;
@@ -983,9 +1004,10 @@ export function buildArena(map, renderer, preset) {
   const kinds = {
     heal: new Shape().add(new THREE.BoxGeometry(0.3, 0.1, 0.1), undefined, 0x6ef2a0).add(new THREE.BoxGeometry(0.1, 0.3, 0.1), undefined, 0x6ef2a0),
     charge: new Shape().add(new THREE.OctahedronGeometry(0.17), matrix(0, 0, 0, 0.8, 1.35, 0.8), 0xffd23e),
+    shield: new Shape().add(new THREE.CylinderGeometry(0.17, 0.17, 0.05, 6).rotateX(Math.PI / 2), undefined, 0x5ab8ff).add(new THREE.CylinderGeometry(0.1, 0.1, 0.08, 6).rotateX(Math.PI / 2), undefined, 0xd8f0ff),
     mega: new Shape().add(new THREE.OctahedronGeometry(0.17), matrix(0, 0, 0, 1, 1.5, 1), 0xff6fb5),
   };
-  for (const [kind, shape] of Object.entries(kinds)) shape.add(new THREE.TorusGeometry(0.27, 0.014, 8, 40), undefined, kind === 'heal' ? 0x6ef2a0 : kind === 'charge' ? 0xffd23e : 0xff6fb5).add(new THREE.TorusGeometry(0.32, 0.008, 6, 40), matrix(0, 0, 0, 1, 1, 1, 1.2, 0.6), 0xffffff, 0.8);
+  for (const [kind, shape] of Object.entries(kinds)) shape.add(new THREE.TorusGeometry(0.27, 0.014, 8, 40), undefined, kind === 'heal' ? 0x6ef2a0 : kind === 'charge' ? 0xffd23e : kind === 'shield' ? 0x5ab8ff : 0xff6fb5).add(new THREE.TorusGeometry(0.32, 0.008, 6, 40), matrix(0, 0, 0, 1, 1, 1, 1.2, 0.6), 0xffffff, 0.8);
   const flocks = {};
   for (const [kind, shape] of Object.entries(kinds)) {
     const count = map.pickups.filter((p) => p.kind === kind).length;
@@ -997,7 +1019,7 @@ export function buildArena(map, renderer, preset) {
   const items = map.pickups.map((p) => {
     const i = seen[p.kind] ?? 0;
     seen[p.kind] = i + 1;
-    return { visible: true, i, glow: glows.add(p.x, p.y + 0.8, p.z, { heal: 0x4dff90, charge: 0xffc820, mega: 0xff4fa5 }[p.kind], p.kind === 'mega' ? 4 : 2, 0.55) };
+    return { visible: true, i, glow: glows.add(p.x, p.y + 0.8, p.z, { heal: 0x4dff90, charge: 0xffc820, shield: 0x3aa8ff, mega: 0xff4fa5 }[p.kind], p.kind === 'mega' ? 4 : 2, 0.55) };
   });
   moving.push((time) => {
     cells.forEach((cell, i) => {
@@ -1027,10 +1049,11 @@ export function buildArena(map, renderer, preset) {
   sun.shadow.normalBias = 0.05;
   sun.shadow.bias = -0.0006;
   sun.shadow.radius = harbor ? 3 : 2;
+  if (frost) shared.mirrorY.value = LAKE.y + 0.012;
   group.add(sun, sun.target);
 
   return {
-    group, weather, sunWay, sky: heavens, items, cells, theme, shared, glows, environment: sky.environment, sun, harbor,
+    group, weather, sunWay, sky: heavens, items, cells, theme, shared, glows, environment: sky.environment, sun, harbor, ice, reflects: harbor || frost,
     update: (time) => moving.forEach((move) => move(time)),
     dispose: () => {
       group.traverse((o) => {

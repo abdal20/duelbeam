@@ -1,16 +1,28 @@
+import { LAKE } from './frost-map.js';
+
 const NAMES = {
+  frost: [['Research lab', 0, -20], ['Radar station', 30, -26], ['Hangar', -33.5, 16], ['Cabin', 24, 11.6], ['Frozen lake', -2, 19.5], ['West tower', -30.5, -33.6], ['East tower', 30.5, 33.4], ['Tunnel', 9, -2]],
   harbor: [['Tower', 0, 0], ['East bridge', 13.75, 0], ['West bridge', -13.75, 0], ['East yard', 24, 22], ['West yard', -24, -22], ['Loading dock', -20, 22], ['Freight line', 20, -22]],
   arena: [['Core', 0, 0], ['East hall', 15, 8], ['West hall', -15, -8], ['Crates', 0, 15.5]],
 };
-export const MARKS = { pad: ['#ffc53d', 'Jump pad'], gate: ['#35d9ff', 'Gate'], heal: ['#6ef2a0', 'Health'], charge: ['#ffe45e', 'Boost'], mega: ['#ff8ae0', 'Mega power'], cell: ['#ff7a3d', 'Power cell'] };
+export const MARKS = { pad: ['#ffc53d', 'Jump pad'], gate: ['#35d9ff', 'Gate'], heal: ['#6ef2a0', 'Health'], charge: ['#ffe45e', 'Boost'], shield: ['#5ab8ff', 'Shield'], mega: ['#ff8ae0', 'Mega power'], cell: ['#ff7a3d', 'Power cell'] };
+const FROST_KIND = { rock: '#5b6670', crate: '#9a7a4a', bags: '#8a7a5c', roof: '#46525c', arch: '#46525c', plankroof: '#6b4a34', deck: '#7a614a', cap: '#7a614a', planks: '#8a6c52', boat: '#7a4632', trunk: '#2f4a3a', olive: '#5c6a3d', grey: '#66717a', tank: '#8a949a', step: '#76828a', walkway: '#5f6a71' };
 const KIND = { lime: '#7ea23a', pink: '#a04a8a', orange: '#b5682c', blue: '#33689c', crate: '#9a7a4a', bridge: '#c9b04a', core: '#5d6d7a', tower: '#728494', wall: '#6d5a52', pillar: '#4d5a64' };
 
 /* Draws the real map data. Used by the small radar and by the full map. */
 export function drawMap(ctx, world, scale, { names = false } = {}) {
   const { map, built } = world;
   const { half } = map;
-  ctx.fillStyle = '#12181d';
+  const cold = map.id === 'frost';
+  const below = cold && world.y < -1;
+  ctx.fillStyle = cold ? '#26323d' : '#12181d';
   ctx.fillRect(-half, -half, half * 2, half * 2);
+  if (cold) {
+    ctx.fillStyle = '#3f7488';
+    ctx.beginPath();
+    ctx.ellipse(LAKE.x, LAKE.z, LAKE.rx, LAKE.rz, 0, 0, 7);
+    ctx.fill();
+  }
   if (names) {
     ctx.strokeStyle = '#ffffff0d';
     ctx.lineWidth = 1 / scale;
@@ -27,8 +39,9 @@ export function drawMap(ctx, world, scale, { names = false } = {}) {
   for (const l of map.lanes) ctx.fillRect(l.x - l.w / 2, l.z - l.d / 2, l.w, l.d);
   for (const b of [...map.boxes].sort((p, q) => p.y + p.h - q.y - q.h)) {
     const high = b.y + b.h;
+    if (cold && (high < 0.2 || (below && b.y > 0.5))) continue;
     ctx.globalAlpha = b.kind === 'bridge' ? 0.6 : 1;
-    ctx.fillStyle = KIND[b.kind] ?? '#5d6d7a';
+    ctx.fillStyle = (cold ? (b.kind === 'ice' ? '#9adcf0' : FROST_KIND[b.kind] ?? '#6f7c86') : KIND[b.kind]) ?? '#5d6d7a';
     ctx.fillRect(b.x - b.w / 2, b.z - b.d / 2, b.w, b.d);
     ctx.fillStyle = `rgba(255,255,255,${Math.min(0.34, high * 0.065)})`;
     ctx.fillRect(b.x - b.w / 2, b.z - b.d / 2, b.w, b.d);
@@ -39,6 +52,17 @@ export function drawMap(ctx, world, scale, { names = false } = {}) {
     }
   }
   ctx.globalAlpha = 1;
+  if (cold) {
+    ctx.strokeStyle = '#ffb45e';
+    ctx.globalAlpha = below ? 1 : 0.65;
+    ctx.lineWidth = Math.max(0.35, 1.6 / scale);
+    ctx.setLineDash([1.4, 1]);
+    ctx.beginPath();
+    for (const [a, b, c, d] of [[-27, -2, 29, -2], [0, -23, 0, -2], [15.5, -23, 15.5, -2]]) { ctx.moveTo(a, b); ctx.lineTo(c, d); }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
+  }
   const mark = (x, z, color, shape, size) => {
     const r = Math.max(size, 5.5 / scale);
     ctx.fillStyle = color;

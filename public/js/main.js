@@ -18,7 +18,8 @@ import { Wallet } from './wallet.js';
 import { Wardrobe } from './wardrobe.js';
 import { Thumbs } from './thumbs.js';
 import { Armory, css } from './armory.js';
-import { RoomView, rulesForm, mapCards, roomRows, startRoom, drawQr, MAP_INFO } from './rooms.js';
+import { RoomView, rulesForm, roomRows, startRoom, drawQr } from './rooms.js';
+import { MapPicker, MAP_INFO, picture } from './maps.js';
 import { Pad } from './pad.js';
 import { TacMap } from './tacmap.js';
 import { drawIcons, icon } from './icons.js';
@@ -34,7 +35,7 @@ const CORAL = '#ff5a47';
 const SKY = '#7fd4ff';
 const TIPS = [
   'Energy bombs bounce. Throw one around a corner.', 'Hold the weapon button to look at your weapon.', 'The green lane in Neon Harbor makes you faster.', 'Power cells explode when you shoot them.',
-  'The radar only shows players who just fired.', 'A head hit does much more damage.', 'Your shield can be used once each time you come back.', 'Tagging players fills your boost. It makes every shot stronger.',
+  'On the frozen lake you keep sliding. Turn early.', 'Ice walls break when you shoot them. Some hide a shortcut.', 'The radar only shows players who just fired.', 'A head hit does much more damage.', 'Your shield can be used once each time you come back.', 'Tagging players fills your boost. It makes every shot stronger.',
   'Small boxes break. They come back after a while.', 'Tap the radar to open the full map.', 'You can move every button in Settings, under Controls.',
 ];
 
@@ -82,6 +83,9 @@ let streak = 0;
 let trackerFailed = false;
 let trial = null;
 let roomPlan = startRoom();
+/* The map someone likes to play online. This is the same saved choice that earlier versions used. */
+let mapWish = MAPS[store.get('map')] || store.get('map') === 'any' ? store.get('map') : 'any';
+if (!store.get('room') && MAPS[mapWish]) roomPlan = { ...roomPlan, map: mapWish };
 let gained = { coins: 0, xp: 0 };
 let soloStats = { shots: 0, hits: 0 };
 let ping = 0;
@@ -303,7 +307,7 @@ async function enterWorld(first) {
   unlockAudio();
   await askMotion();
   mode = 'world';
-  const map = first.room?.map ?? 'harbor';
+  const map = first.room?.map ?? (MAPS[first.map] ? first.map : 'harbor');
   loading(map, 0.04, 'Connecting. This can take a minute if the server was asleep.');
   keepAwake();
   if (!wallet.ready) await Promise.race([wallet.open().catch(() => {}), new Promise((done) => { setTimeout(done, 70000); })]);
@@ -321,7 +325,7 @@ function loading(map, part, text) {
     root.querySelector('.steps i').style.transform = 'scaleX(0)';
     show('loading');
   }
-  root.querySelector('.shot').style.backgroundImage = `url(/img/${map}.jpg)`;
+  root.querySelector('.shot').style.backgroundImage = `url(${picture(map)})`;
   root.querySelector('h2').textContent = MAPS[map].name;
   root.querySelector('.about').textContent = MAP_INFO[map].about;
   root.querySelector('.steps i').style.transform = `scaleX(${part})`;
@@ -390,7 +394,7 @@ function openArena() {
       document.body.classList.toggle('quiet', !!intro);
       $('skip').hidden = !intro;
       if (!intro) {
-        feed(w.online ? 'The map changes after every round' : 'Share the code to invite friends');
+        feed(w.online ? 'Vote for the next map after each round' : 'Share the code to invite friends');
         banner(w.map.name, `First to ${w.goal} tags`, 1800);
       }
     },
@@ -414,7 +418,7 @@ function openArena() {
       play(kind === 'mega' ? 'mega' : 'pickup');
       buzz(20);
       if (kind === 'mega') banner('Mega power', 'Full health, shield and boost', 1500);
-      else showHit(kind === 'heal' ? '+40 health' : '+50 boost');
+      else showHit({ heal: '+40 health', shield: 'Shield full' }[kind] ?? '+50 boost');
       fade('boost', kind === 'mega' ? 0.7 : 0.35, 500);
     },
     mapped: (map) => ambience(map.id),
@@ -523,6 +527,10 @@ function showResults(msg) {
   $('resLobby').hidden = !msg.room || msg.quick || !leads;
   world.nextAt = performance.now() + msg.next;
   world.quickEnd = !msg.room || msg.quick;
+  votes = {};
+  myVote = null;
+  $('resVote').hidden = !msg.vote;
+  votePicker.show(null, votes);
   $('resNote').textContent = '';
   setTimeout(() => {
     if (world?.phase !== 'over') return;
@@ -701,6 +709,11 @@ function onWorld(msg) {
       history.replaceState(null, '', msg.quick ? location.pathname : `?room=${msg.code}`);
     }
     roomView.update(msg);
+    return;
+  }
+  if (msg.t === 'votes') {
+    votes = msg.count;
+    votePicker.show(myVote, votes);
     return;
   }
   if (msg.t === 'rematch') {
@@ -1419,6 +1432,8 @@ function frame(now) {
 
 /* Main menu and play screens */
 let roomPoll;
+let votes = {};
+let myVote = null;
 const loadRooms = async () => {
   try {
     roomRows($('roomList'), await net.rooms(), (code) => afterRules(() => enterWorld({ how: 'join', code })));
@@ -1438,12 +1453,27 @@ function playTab(tab) {
   }
   if (tab === 'private') renderPlan();
 }
+const planPicker = new MapPicker($('mapCards'), { label: 'Map for your room', onPick: (map) => {
+  roomPlan = { ...roomPlan, map };
+  store.set('room', JSON.stringify(roomPlan));
+  play('tap');
+  renderPlan();
+} });
+const wishPicker = new MapPicker($('mapWish'), { any: true, label: 'Map to play online', onPick: (map) => {
+  mapWish = map;
+  store.set('map', map);
+  play('tap');
+  wishPicker.show(map);
+} });
+wishPicker.show(mapWish);
+const votePicker = new MapPicker($('voteMaps'), { label: 'Next map', onPick: (map) => {
+  net.send({ t: 'vote', map });
+  play('tap');
+  myVote = map;
+  votePicker.show(map, votes);
+} });
 function renderPlan() {
-  mapCards($('mapCards'), roomPlan.map, (map) => {
-    roomPlan = { ...roomPlan, map };
-    play('tap');
-    renderPlan();
-  });
+  planPicker.show(roomPlan.map);
   rulesForm($('roomForm'), { room: roomPlan, named: true, onChange: (next) => {
     roomPlan = next;
     store.set('room', JSON.stringify(next));
@@ -1463,13 +1493,14 @@ $('playOpen').onclick = () => openPlay();
 for (const button of $('playTabs').children) button.onclick = () => { play('tap'); playTab(button.dataset.tab); };
 $('roomsRefresh').onclick = loadRooms;
 $('worldBack').onclick = () => show('home');
-$('worldOnline').onclick = () => afterRules(() => enterWorld({ how: 'online' }));
-$('worldPeople').onclick = () => afterRules(() => enterWorld({ how: 'quick' }));
+$('worldOnline').onclick = () => afterRules(() => enterWorld({ how: 'online', map: mapWish }));
+$('worldPeople').onclick = () => afterRules(() => enterWorld({ how: 'quick', map: mapWish }));
 $('quickMatch').onclick = () => afterRules(async () => {
   note('playNote', 'Looking for the busiest game…');
   const list = await net.rooms().catch(() => []);
-  const best = list.filter((r) => r.quick && r.people < r.max).sort((a, b) => b.people - a.people)[0];
-  enterWorld(best?.people ? { how: 'join', code: best.code } : { how: 'online' });
+  const open = list.filter((r) => r.quick && r.people && r.people < r.max).sort((a, b) => b.people - a.people);
+  const best = mapWish === 'any' ? open[0] : open.find((r) => r.map === mapWish);
+  enterWorld(best ? { how: 'join', code: best.code, map: mapWish } : { how: 'online', map: mapWish });
 });
 $('roomCreate').onclick = () => afterRules(() => {
   store.set('room', JSON.stringify(roomPlan));

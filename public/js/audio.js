@@ -108,7 +108,8 @@ export function ambience(id) {
   backdrop = id ? { id } : null;
   if (!ctx || !id) return;
   const harbor = id === 'harbor';
-  room.buffer = harbor ? echo(1.5, 0.55) : echo(0.9, 0.7);
+  const frost = id === 'frost';
+  room.buffer = frost ? echo(1.9, 0.5) : harbor ? echo(1.5, 0.55) : echo(0.9, 0.7);
   wet.gain.value = harbor ? 0.5 : 0.3;
   const nodes = [];
   const bed = ctx.createGain();
@@ -154,6 +155,12 @@ export function ambience(id) {
     hiss('bandpass', 900, 0.4, 0.26, 0.13, 0.25, shower);
     hum(50, 0.09);
     hum(100.4, 0.035);
+  } else if (frost) {
+    hiss('bandpass', 300, 0.7, 0.5, 0.06, 0.75);
+    hiss('bandpass', 760, 3.2, 0.13, 0.09, 0.95);
+    hiss('highpass', 4200, 0.3, 0.025, 0.15, 0.8);
+    hiss('bandpass', 520, 1.1, 0.8, 0.17, 0.5, shower);
+    hiss('bandpass', 1350, 4, 0.2, 0.11, 0.9, shower);
   } else {
     hiss('bandpass', 360, 0.8, 0.45, 0.07, 0.7);
     hiss('bandpass', 1100, 1.6, 0.07, 0.13, 0.9);
@@ -161,7 +168,7 @@ export function ambience(id) {
   const far = () => {
     const a = Math.random() * 7;
     const at = [ear.x + Math.cos(a) * 45, 4, ear.z + Math.sin(a) * 45];
-    if (ctx.state === 'running') play(harbor ? (Math.random() > 0.4 ? 'bell' : 'horn') : 'gust', 0.35 * (settings.ambience / 100), at);
+    if (ctx.state === 'running') play(harbor ? (Math.random() > 0.4 ? 'bell' : 'horn') : frost && Math.random() > 0.55 ? 'creak' : 'gust', 0.35 * (settings.ambience / 100), at);
   };
   const timer = setInterval(far, 13000);
   backdrop = {
@@ -255,6 +262,12 @@ const SOUNDS = {
   'step-stone': () => { burst(420, 0.07, 0.5); burst(2600, 0.03, 0.1, 0.012); },
   'step-metal': () => { burst(700, 0.06, 0.4); tone('triangle', 340, 210, 0.09, 0.16); tone('sine', 910, 860, 0.12, 0.05); },
   'step-wood': () => { burst(300, 0.07, 0.5); tone('sine', 170, 95, 0.07, 0.35); },
+  'step-snow': () => { burst(1500, 0.1, 0.3); burst(3400, 0.08, 0.16, 0.03); burst(620, 0.12, 0.34, 0.015); },
+  'step-ice': () => { burst(2900, 0.035, 0.26); tone('sine', 1250, 900, 0.05, 0.1); burst(520, 0.05, 0.26); },
+  'hit-snow': () => { burst(900, 0.12, 0.55); burst(2600, 0.1, 0.2, 0.02); },
+  'hit-ice': () => { burst(4600, 0.05, 0.5); tone('sine', 2700, 2300, 0.14, 0.2); tone('triangle', 3900, 3500, 0.1, 0.1, 0.02); },
+  'ice-break': () => { burst(3600, 0.3, 0.9); burst(1200, 0.35, 0.8, 0.03); [2900, 3700, 2300, 4300, 3100].forEach((f, i) => tone('sine', f, f * 0.86, 0.22, 0.17, 0.03 + i * 0.055)); tone('sine', 160, 60, 0.25, 0.6); },
+  creak: () => { tone('sawtooth', 96, 74, 1.4, 0.12); tone('sine', 310, 220, 1.1, 0.1, 0.2); },
   'hit-stone': () => { burst(1500, 0.07, 0.6); burst(4200, 0.05, 0.25, 0.02); },
   'hit-metal': () => { burst(3600, 0.04, 0.5); tone('triangle', 1900, 1750, 0.22, 0.22); tone('sine', 3130, 3000, 0.3, 0.1); },
   'hit-wood': () => { burst(800, 0.06, 0.7); tone('sine', 260, 120, 0.07, 0.4); },

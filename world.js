@@ -1,10 +1,11 @@
 import { randomBytes } from 'node:crypto';
+import { ICE_HP, ICE_BACK } from './public/js/frost-map.js';
 import {
   WEAPONS, FINISHES, MAX_HP, SHIELD_HP, OVER_MS, CHILL_MS, CHILL_SLOW, damageFor, fullAmmo, cleanLoadout, cleanFinish, cleanOutfit, OUTFITS, EARN, XP, cleanRoom, roomLoadout, kindOf,
 } from './public/js/rules.js';
 import {
   MAPS, EYE, SPEED, LANE_BOOST, JUMP, WORLD_GOAL, WORLD_SIZE, cleanMap, settle, glide, groundAt, padAt, laneAt, castShot, canSee, aimFrom, openPath,
-  BOMB, CELL, throwBomb, rollBomb, cellHit, blastAt,
+  BOMB, CELL, throwBomb, rollBomb, cellHit, blastAt, floorAt, liveMap, refreshIce, iceHit,
 } from './public/js/world-map.js';
 
 const TICK_MS = 66;
@@ -34,6 +35,7 @@ export class World {
     this.nextId = 1;
     this.bombs = [];
     this.nextBomb = 1;
+    this.votes = new Map();
     this.phase = 'live';
     if (room) {
       this.phase = 'lobby';
@@ -62,10 +64,43 @@ export class World {
     return people >= this.least && people + this.room.bots >= 2;
   }
 
+  /* One vote each. A draw is decided by chance, and with no votes there is no winner. */
+  tally() {
+    const count = {};
+    this.people.forEach((m) => { const id = this.votes.get(m.id); if (id) count[id] = (count[id] ?? 0) + 1; });
+    return count;
+  }
+
+  chosen() {
+    const count = this.tally();
+    const most = Math.max(0, ...Object.values(count));
+    return most ? pick(Object.keys(count).filter((id) => count[id] === most)) : null;
+  }
+
+  get voting() {
+    return this.phase === 'over' ? !this.room || this.online || this.room.vote : this.phase === 'lobby' && this.online;
+  }
+
+  vote(member, id) {
+    if (!this.voting || member.bot || !Object.hasOwn(MAPS, String(id))) return;
+    this.votes.set(member.id, id);
+    if (this.phase === 'lobby') {
+      this.room.map = this.leading();
+      this.tellLobby();
+    } else this.tell({ t: 'votes', count: this.tally() });
+  }
+
+  /* The map that is ahead right now. The one already shown stays while it is level. */
+  leading() {
+    const count = this.tally();
+    const best = Object.keys(count).sort((a, b) => count[b] - count[a])[0];
+    return best && count[best] > (count[this.room.map] ?? 0) ? best : this.room.map;
+  }
+
   tellLobby() {
     const list = this.members.filter((m) => !m.bot).map((m) => ({ id: m.id, name: m.name, outfit: m.outfit, finish: m.finish, gun: m.owned[0], ready: !!m.ready, here: !!m.ws, level: m.level }));
     this.members.forEach((m) => this.send(m, {
-      t: 'lobby', code: this.code, you: m.id, host: this.host, quick: this.online, room: this.room, least: this.least, can: this.canStart, startsIn: this.startAt ? Math.max(0, this.startAt - Date.now()) : null, list,
+      t: 'lobby', code: this.code, you: m.id, host: this.host, quick: this.online, room: this.room, votes: this.online ? this.tally() : null, mine: this.votes.get(m.id) ?? null, least: this.least, can: this.canStart, startsIn: this.startAt ? Math.max(0, this.startAt - Date.now()) : null, list,
     }));
   }
 
@@ -110,6 +145,8 @@ export class World {
     this.cancelStart();
     this.members.filter((m) => !m.ws && !m.bot).forEach((m) => { clearTimeout(m.grace); });
     this.members = this.members.filter((m) => m.ws || m.bot);
+    if (this.phase === 'over') this.room.map = this.chosen() ?? this.room.map;
+    this.votes.clear();
     this.setMap(this.room.map);
     this.phase = 'intro';
     this.balance();
@@ -125,7 +162,8 @@ export class World {
   }
 
   setMap(id) {
-    this.map = MAPS[id];
+    this.map = liveMap(id);
+    this.ice = (this.map.ice ?? []).map(() => ({ hp: ICE_HP, backAt: 0 }));
     this.bombs = [];
     this.pickups = this.map.pickups.map((p, n) => ({ ...p, id: n, backAt: this.room && !this.room.powerups ? Infinity : 0 }));
     this.cells = this.map.cells.map((c, n) => ({ ...c, id: n, backAt: 0, fuseAt: 0 }));
@@ -147,7 +185,7 @@ export class World {
     return `Player ${this.nextId}`;
   }
 
-  add({ ws = null, name, loadout, finish, outfit, purse = null, owned = [], level = 1, bot = false }) {
+  add({ ws = null, name, loadout, finish, outfit, purse = null, owned = [], level = 1, bot = false, wish = null }) {
     const arms = bot ? [pick(this.room && this.room.weapons !== 'all' ? Object.keys(WEAPONS).filter((id) => kindOf(id) === this.room.weapons && WEAPONS[id].range < 1) : BOT_GUNS)] : cleanLoadout(loadout, owned);
     const hidden = this.online || this.room?.open;
     const member = {
@@ -161,6 +199,10 @@ export class World {
     this.members.push(member);
     if (!bot) this.host ??= member.id;
     if (this.phase === 'lobby') {
+      if (wish && this.online) {
+        this.votes.set(member.id, wish);
+        this.room.map = this.leading();
+      }
       this.send(member, { t: 'joined', kind: 'world', code: this.code, token: member.token });
       this.gather();
       this.tellLobby();
@@ -180,6 +222,7 @@ export class World {
     });
     this.send(member, { t: 'place', x: member.x, z: member.z, h: member.y, yaw: member.yaw, seq: member.seq });
     this.send(member, { t: 'pickups', off: this.pickups.filter((p) => p.backAt).map((p) => p.id), cells: this.cells.filter((c) => c.backAt).map((c) => c.id) });
+    if (this.map.ice) this.send(member, { t: 'ice', all: this.ice.map((w) => (w.backAt ? 0 : w.hp)) });
   }
 
   resume(member, ws) {
@@ -194,7 +237,10 @@ export class World {
     }
     this.greet(member);
     this.roster();
-    if (this.phase === 'over') this.send(member, this.result);
+    if (this.phase === 'over') {
+      this.send(member, this.result);
+      this.send(member, { t: 'votes', count: this.tally() });
+    }
     return old;
   }
 
@@ -210,6 +256,7 @@ export class World {
   remove(member) {
     clearTimeout(member.grace);
     this.members = this.members.filter((m) => m !== member);
+    this.votes.delete(member.id);
     if (!this.people.length) {
       this.close();
       this.onEmpty(this);
@@ -262,11 +309,12 @@ export class World {
     const foes = this.members.filter((m) => m !== member && !m.deadUntil);
     const room = ([x, z]) => Math.min(45, ...foes.map((f) => Math.hypot(f.x - x, f.z - z)));
     const [x, z] = this.map.spawns.map((s) => ({ s, value: room(s) + Math.random() * 6 })).sort((a, b) => b.value - a.value)[0].s;
+    const y = floorAt(this.map, x, z);
     Object.assign(member, {
-      x, z, y: 0, vy: 0, base: 0, airAt: Date.now(), padUntil: 0, fastUntil: 0, warpAt: 0, yaw: Math.atan2(x, z), pitch: 0, hp: MAX_HP, shield: 0, shieldUsed: false, ammo: fullAmmo(), readyAt: {}, nextFire: 0, chillUntil: 0, overUntil: 0,
+      x, z, y, vy: 0, base: y, airAt: Date.now(), padUntil: 0, fastUntil: 0, warpAt: 0, yaw: Math.atan2(x, z), pitch: 0, hp: MAX_HP, shield: 0, shieldUsed: false, ammo: fullAmmo(), readyAt: {}, nextFire: 0, chillUntil: 0, overUntil: 0,
       deadUntil: 0, safeUntil: Date.now() + 2000, movedAt: Date.now(), budget: 1, past: [], gun: member.loadout[0], bombs: BOMB.max, bombAt: 0, refillAt: 0, px: 0, pz: 0, seq: member.seq + 1, goalNode: null, target: null,
     });
-    this.send(member, { t: 'place', x, z, h: 0, yaw: member.yaw, seq: member.seq, fresh: true });
+    this.send(member, { t: 'place', x, z, h: y, yaw: member.yaw, seq: member.seq, fresh: true });
   }
 
   restyle(member, { loadout, finish, outfit }, owned) {
@@ -312,6 +360,7 @@ export class World {
   }
 
   handle(member, msg) {
+    if (msg.t === 'vote') return this.vote(member, msg.map);
     if (this.room && ['set', 'start', 'stop', 'ready', 'lobby', 'kick'].includes(msg.t)) return this.inLobby(member, msg);
     if (this.phase === 'lobby' || this.phase === 'intro') return undefined;
     if (msg.t === 'move') return this.move(member, msg);
@@ -351,11 +400,17 @@ export class World {
     const pad = map.pads.some((q) => Math.hypot(q.x - x, q.z - z) < 1.9 && h - q.y < 2.2 && h > q.y - 0.4);
     if (pad) member.padUntil = now + 2800;
     const climb = h - member.base;
-    const flying = climb > (now < member.padUntil ? 6.2 : 1.75) || h < -0.1 || (!grounded && now - member.airAt > 3500);
+    const hanging = !grounded && now - member.airAt > 3500;
+    const flying = climb > (now < member.padUntil ? 6.2 : 1.75) || h < (map.low ?? 0) - 0.1 || hanging;
     const blocked = step > 0.3 && !canSee(map, [member.x, member.y + 0.6, member.z], [sx, h + 0.6, sz]);
     if (step > member.budget || Math.hypot(sx - x, sz - z) > 0.15 || blocked || flying) {
       member.seq += 1;
       [member.x, member.z] = settle(map, member.x, member.z, member.y);
+      /* Someone who hangs in the air, on a very slow phone for example, is put back on the ground. */
+      if (hanging) {
+        member.y = groundAt(map, member.x, member.z, member.y);
+        Object.assign(member, { base: member.y, airAt: now });
+      }
       this.send(member, { t: 'place', x: member.x, z: member.z, h: member.y, seq: member.seq });
       return;
     }
@@ -409,8 +464,35 @@ export class World {
     const struck = cellHit(this.map, this.cells, from, dir, reach);
     const end = struck?.distance ?? reach;
     this.tell({ t: 'shot', by: shooter.id, w: id, to: from.map((v, i) => round(v + dir[i] * end)), hit: !!hit && !struck });
+    const block = !struck && !hit ? iceHit(this.map, from, dir, reach) : null;
+    if (block) this.chip(block, weapon.damage * (weapon.falloff ? 1.4 : 1));
     if (struck) this.burst(struck.cell, shooter);
     else if (hit) this.damage(shooter, hit.target.member, id, hit.zone, hit.near);
+  }
+
+  /* Ice walls: every client hears how much is left, so they all break at the same moment. */
+  chip(block, amount) {
+    const wall = this.ice[block.ice];
+    if (wall.backAt) return;
+    wall.hp = Math.max(0, Math.round(wall.hp - amount));
+    if (!wall.hp) {
+      wall.backAt = Date.now() + ICE_BACK;
+      this.map.standing.delete(block.ice);
+      refreshIce(this.map);
+    }
+    this.tell({ t: 'ice', id: block.ice, hp: wall.hp });
+  }
+
+  regrow(now) {
+    this.ice.forEach((wall, id) => {
+      if (!wall.backAt || now < wall.backAt) return;
+      const b = this.map.ice[id];
+      if (this.members.some((m) => Math.abs(m.x - b.x) < b.w / 2 + 0.9 && Math.abs(m.z - b.z) < b.d / 2 + 0.9 && m.y < b.y + b.h && m.y + 2 > b.y)) return;
+      Object.assign(wall, { hp: ICE_HP, backAt: 0 });
+      this.map.standing.add(id);
+      refreshIce(this.map);
+      this.tell({ t: 'ice', id, hp: ICE_HP });
+    });
   }
 
   damage(shooter, target, id, zone, near) {
@@ -482,6 +564,10 @@ export class World {
       if (!canSee(this.map, spot, [cell.x, cell.y + 0.9, cell.z])) continue;
       Object.assign(cell, { fuseAt: now + 160, litBy: by.id });
     }
+    for (const b of this.map.ice ?? []) {
+      const gap = Math.hypot(Math.max(0, Math.abs(spot[0] - b.x) - b.w / 2), Math.max(0, Math.abs(spot[2] - b.z) - b.d / 2), Math.max(0, b.y - spot[1], spot[1] - b.y - b.h));
+      if (gap < radius * 0.6) this.chip(b, damage * 1.2 * (1 - gap / radius));
+    }
     for (const m of [...this.members]) {
       if (m.deadUntil || now < m.safeUntil) continue;
       const power = blastAt(this.map, spot, m, radius);
@@ -524,30 +610,30 @@ export class World {
 
   finish(winner) {
     this.phase = 'over';
+    this.votes.clear();
     this.bombs = [];
     this.result = {
-      t: 'won', by: winner?.id ?? null, next: this.restMs, room: !!this.room, quick: this.online,
+      t: 'won', map: this.map.id, vote: this.voting, by: winner?.id ?? null, next: this.restMs, room: !!this.room, quick: this.online,
       list: [...this.members].sort((a, b) => b.tags - a.tags || a.stats.outs - b.stats.outs).map((m) => ({ id: m.id, name: m.name, bot: m.bot, tags: m.tags, ...m.stats, streak: undefined })),
     };
     this.tell(this.result);
     this.people.filter((m) => m === winner || m.tags >= 3).forEach((m) => this.reward(m, m === winner ? EARN.roundWin : EARN.roundPlayed, m === winner ? 'You won the round' : 'Round finished', m === winner ? XP.win : XP.played));
     this.restTimer = setTimeout(() => {
       if (this.room) {
-        if (!this.online) this.toLobby();
-        else {
-          const ids = Object.keys(MAPS);
-          this.room.map = ids[(ids.indexOf(this.map.id) + 1) % ids.length];
-          this.toLobby();
-        }
+        const ids = Object.keys(MAPS);
+        this.room.map = this.chosen() ?? (this.online ? ids[(ids.indexOf(this.map.id) + 1) % ids.length] : this.room.map);
+        this.votes.clear();
+        this.toLobby();
         return;
       }
       this.phase = 'live';
       this.members.forEach((m) => { m.tags = 0; m.charge = 0; m.stats = freshStats(); });
       if (this.online) {
         const ids = Object.keys(MAPS);
-        this.setMap(ids[(ids.indexOf(this.map.id) + 1) % ids.length]);
+        this.setMap(this.chosen() ?? ids[(ids.indexOf(this.map.id) + 1) % ids.length]);
         this.balance();
-      }
+      } else if (this.chosen()) this.setMap(this.chosen());
+      this.votes.clear();
       this.cells.forEach((c) => Object.assign(c, { backAt: 0, fuseAt: 0 }));
       this.pickups.forEach((q) => { q.backAt = 0; });
       this.tell({ t: 'map', map: this.map.id });
@@ -569,10 +655,10 @@ export class World {
       if (next?.id !== bot.target) bot.shootAt = now + (500 + Math.random() * 500) * skill.react;
       bot.target = next?.id ?? null;
     }
-    const reached = bot.goalNode && Math.hypot(bot.goalNode[0] - bot.x, bot.goalNode[1] - bot.z) < 0.7;
+    const reached = bot.goalNode && Math.hypot(bot.goalNode[0] - bot.x, bot.goalNode[1] - bot.z) < (map.land ? 0.5 : 0.7);
     if (!bot.goalNode || reached || now > bot.giveUp) {
       const from = reached ? map.nodes.indexOf(bot.goalNode) : -1;
-      const open = from >= 0 ? map.links[from] : map.nodes.map((_, i) => i).filter((i) => Math.hypot(map.nodes[i][0] - bot.x, map.nodes[i][1] - bot.z) < 13 && openPath(map, [bot.x, bot.z], map.nodes[i]));
+      const open = from >= 0 ? map.links[from] : map.nodes.map((_, i) => i).filter((i) => Math.hypot(map.nodes[i][0] - bot.x, map.nodes[i][1] - bot.z) < (map.land ? 7 : 13) && Math.abs((map.nodes[i][2] ?? bot.y) - bot.y) < 1.2 && openPath(map, [bot.x, bot.z, bot.y], map.nodes[i]));
       const fresh = open.filter((i) => !bot.trail?.includes(i));
       const next = pick(fresh.length ? fresh : open.length ? open : map.nodes.map((_, i) => i));
       bot.goalNode = map.nodes[next];
@@ -637,6 +723,7 @@ export class World {
       if (m.past.length > 12) m.past.shift();
     }
     if (this.phase === 'live') this.runBombs(now, dt);
+    if (this.map.ice) this.regrow(now);
     for (const m of this.members) {
       if (!m.refillAt || now < m.refillAt) continue;
       m.bombs = Math.min(BOMB.max, m.bombs + 1);
@@ -648,9 +735,10 @@ export class World {
         p.backAt = 0;
         this.tell({ t: 'pickup', id: p.id, on: true });
       }
-      const taker = this.members.find((m) => !m.deadUntil && Math.hypot(m.x - p.x, m.z - p.z) < 0.95 && Math.abs(m.y - p.y) < 1.2 && (p.kind === 'mega' || (p.kind === 'heal' ? m.hp < MAX_HP : m.charge < 100)));
+      const taker = this.members.find((m) => !m.deadUntil && Math.hypot(m.x - p.x, m.z - p.z) < 0.95 && Math.abs(m.y - p.y) < 1.2 && (p.kind === 'mega' || (p.kind === 'heal' ? m.hp < MAX_HP : p.kind === 'shield' ? m.shield < SHIELD_HP : m.charge < 100)));
       if (!taker) continue;
       if (p.kind === 'heal') taker.hp = Math.min(MAX_HP, taker.hp + 40);
+      else if (p.kind === 'shield') taker.shield = SHIELD_HP;
       else if (p.kind === 'charge') taker.charge = Math.min(100, taker.charge + 50);
       else Object.assign(taker, { hp: MAX_HP, shield: SHIELD_HP, charge: 100, bombs: BOMB.max });
       p.backAt = now + (p.kind === 'mega' ? 40000 : 15000);
