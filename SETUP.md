@@ -11,7 +11,7 @@ If `DATABASE_URL` is already set in Render, keep it and go on with part 2. The s
 If not, use the free Postgres that comes with Supabase:
 
 1. Make a project at supabase.com. Save the database password somewhere safe.
-2. Press Connect at the top. Copy the Session pooler address. It starts with `postgresql://postgres.` and ends with `:5432/postgres`. Put your password in it.
+2. Press Connect at the top and choose **Session pooler**. Do not use "Direct connection": Render can't reach it. The right address has `pooler.supabase.com` in it, and a dot and your project ID after `postgres`. Copy it and put your password in place of `[YOUR-PASSWORD]`. Use a password with only letters and numbers, or write signs like `@` as `%40`.
 3. In Render, add it as `DATABASE_URL`.
 4. In Supabase, open Database, then Settings, then SSL Configuration, and download the certificate. Open the file as text and paste all of it into Render as `DATABASE_CA`. This makes the connection encrypted and checked.
 

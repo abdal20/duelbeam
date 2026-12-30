@@ -509,8 +509,19 @@ export async function startServer(port = 3000, options = {}) {
   });
 }
 
+/* Says in plain words why the database can't be reached. It never repeats the address, because that holds the password. */
+export function databaseHelp(error, url = '') {
+  const code = error.code ?? '';
+  const text = String(error.message);
+  if (/@db\.\w+\.supabase\.co\b/.test(url) && ['ENETUNREACH', 'EHOSTUNREACH', 'ENOTFOUND', 'ETIMEDOUT'].includes(code)) return 'DATABASE_URL is the "Direct connection" address of Supabase, and this host can\'t reach it. In Supabase, press Connect, choose "Session pooler" and use that address.';
+  if (code === '28P01' || /password authentication failed|tenant or user not found/i.test(text)) return 'The database said no to the user name or password in DATABASE_URL. With the Supabase pooler the user name is postgres.YOUR-PROJECT. Signs like @ or # in the password must be written as %40 or %23.';
+  if (/certificate/i.test(text)) return 'The database certificate did not match. Paste the whole file from Supabase into DATABASE_CA, with the BEGIN and END lines.';
+  if (error instanceof TypeError || code === 'ERR_INVALID_URL') return 'DATABASE_URL is not a complete address. It looks like postgresql://user:password@host:5432/postgres.';
+  return `The database could not be opened: ${code || text}`;
+}
+
 export async function fromSettings({ env } = process) {
-  const bank = await openBank({ url: env.DATABASE_URL, ca: env.DATABASE_CA, file: join(ROOT, 'data/wallets.json') });
+  const bank = await openBank({ url: env.DATABASE_URL, ca: env.DATABASE_CA, file: join(ROOT, 'data/wallets.json') }).catch((error) => { throw new Error(databaseHelp(error, env.DATABASE_URL), { cause: error }); });
   if (!bank.safe) console.log('No DATABASE_URL, so coins are only kept in data/wallets.json on this computer.');
   if (/_live_/.test(env.STRIPE_SECRET_KEY ?? '') && !bank.safe) console.log('Real sales stay off until DATABASE_URL is set.');
   /* Nobody should link a sign-in to a player that disappears with the next restart. */
@@ -525,6 +536,10 @@ export async function fromSettings({ env } = process) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const { port } = await startServer(Number(process.env.PORT) || 3000, await fromSettings());
+  const settings = await fromSettings().catch((error) => {
+    console.error(`\n${error.message}\n`);
+    process.exit(1);
+  });
+  const { port } = await startServer(Number(process.env.PORT) || 3000, settings);
   console.log(`Beam Duel is running on http://localhost:${port}`);
 }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { createHash, createPrivateKey, randomUUID, sign } from 'node:crypto';
 import { WebSocket } from 'ws';
-import { startServer } from './server.js';
+import { databaseHelp, startServer } from './server.js';
 import { idOf, newKey } from './bank.js';
 import { appAccount, signedByApple } from './shop.js';
 import { makeBank } from './tools/testing/bank.js';
@@ -373,4 +373,15 @@ test('wallets from before accounts keep every coin after the update', { skip: !p
   await openBank({ pool });
   assert.equal((await bank.open(key)).coins, 2230);
   await pool.end();
+});
+
+test('a wrong database address is explained without showing the password', () => {
+  const fail = (code, message = code) => Object.assign(new Error(message), { code });
+  const direct = 'postgresql://postgres:secret@db.abc.supabase.co:5432/postgres';
+  const pooler = 'postgresql://postgres.abc:secret@aws-1-us-east-1.pooler.supabase.com:5432/postgres';
+  assert.match(databaseHelp(fail('ENETUNREACH'), direct), /Session pooler/);
+  assert.match(databaseHelp(fail('28P01'), pooler), /password/);
+  assert.match(databaseHelp(fail('XX000', 'Tenant or user not found'), pooler), /postgres\.YOUR-PROJECT/);
+  assert.match(databaseHelp(fail('SELF_SIGNED_CERT_IN_CHAIN', 'self-signed certificate in certificate chain'), pooler), /DATABASE_CA/);
+  for (const code of ['ENETUNREACH', '28P01', 'ECONNREFUSED']) for (const url of [direct, pooler]) assert.doesNotMatch(databaseHelp(fail(code), url), /secret/);
 });
