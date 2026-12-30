@@ -176,6 +176,30 @@ const RECIPES = {
       return { h: 0.45 + streak[i] * 0.16 - Math.max(gap, end) * 0.4 + near(veins[i], 0.5, 0.014) * -0.05, c: [tone, tone * 0.93, tone * 0.84].map((t) => t * (1 - nail * 0.6)), r: 0.74 + grit[i] * 0.2, m: nail * 0.6, a: 1 - gap * 0.6 };
     },
   }),
+  asphalt: ({ big, fine, grit, cuts, veins }) => ({
+    bump: 2.6,
+    at: (i, u, v) => {
+      const seam = 1 - step(0.002, 0.007, wrap(v));
+      const crack = Math.max(near(cuts[i], 0.5, 0.007) * step(0.54, 0.62, big[i]), near(veins[i], 0.5, 0.004) * step(0.6, 0.7, fine[i]));
+      const patch = step(0.6, 0.63, big[i]);
+      const stone = step(0.55, 0.9, grit[i]);
+      const tone = (0.3 + fine[i] * 0.16 + stone * 0.17) * (1 - patch * 0.24) * (1 - crack * 0.6) * (1 - seam * 0.4);
+      return { h: 0.45 + stone * 0.17 + fine[i] * 0.1 - crack * 0.4 - seam * 0.2 + patch * 0.05, c: [tone, tone * 1.01, tone * 1.04], r: 0.76 + grit[i] * 0.16 - patch * 0.12, m: 0, a: 1 - crack * 0.6 - seam * 0.3 };
+    },
+  }),
+  grate: ({ fine, grit, streak }) => ({
+    bump: 5,
+    at: (i, u, v) => {
+      const [x, y] = [(u * 20) % 1, (v * 5) % 1];
+      const bar = 1 - step(0.2, 0.3, Math.abs(x - 0.5));
+      const cross = 1 - step(0.05, 0.08, wrap(y));
+      const frame = Math.max(1 - step(0.012, 0.018, wrap(u)), 1 - step(0.012, 0.018, wrap(v)));
+      const top = Math.max(bar, cross, frame);
+      const rust = step(0.6, 0.74, fine[i] * 0.8 + streak[i] * 0.25);
+      const tone = 0.05 + top * (0.52 + fine[i] * 0.16 + grit[i] * 0.05);
+      return { h: 0.1 + top * 0.6, c: [tone * (1 - rust * 0.3), tone * (1 - rust * 0.52), tone * (1 - rust * 0.68)], r: 0.4 + rust * 0.4 + (1 - top) * 0.3, m: 0.7 * top * (1 - rust), a: 0.3 + top * 0.7 };
+    },
+  }),
   ice: ({ size, big, fine, grit, cuts, veins }) => {
     const random = maker(51);
     const sites = Array.from({ length: 36 }, () => [random(), random()]);
@@ -212,7 +236,7 @@ const RECIPES = {
 };
 
 const cache = new Map();
-const SEEDS = ['slab', 'block', 'panel', 'container', 'crate', 'worn', 'snow', 'rock', 'tiles', 'planks', 'ice'];
+const SEEDS = ['slab', 'block', 'panel', 'container', 'crate', 'worn', 'snow', 'rock', 'tiles', 'planks', 'ice', 'asphalt', 'grate'];
 
 export function surface(name, size, anisotropy) {
   const key = `${name}${size}`;
@@ -410,11 +434,41 @@ export const COLD = /* glsl */`
     return vec3(1.0, 0.71, 0.45) * (inside * (0.1 + lit * 1.1) + below * (0.03 + cave * 1.05));
   }`;
 
+/* Neon Harbor only: inside buildings, the ship's hold and the tunnels it is dark except for the lamps there. */
+export const HALLS = /* glsl */`
+  uniform vec4 halls[8];
+  uniform vec4 hallSpan[8];
+  vec3 hallLight;
+  uniform highp sampler2D hallMap;
+  uniform float hallWide;
+  float indoors(vec3 p) {
+    hallLight = vec3(0.0);
+    /* A small picture of the map says which room is here, so there is nothing to search through. */
+    int i = int(textureLod(hallMap, p.xz / hallWide + 0.5, 0.0).r + 0.5) - 1;
+    if (i < 0) return 0.0;
+    if (i == 5 && p.y > 5.25) i = 4;
+    vec2 at = p.xz - halls[i].xy; vec2 d = halls[i].zw - abs(at);
+    float here = smoothstep(0.02, 0.2, min(d.x, d.y)) * step(hallSpan[i].x, p.y) * step(p.y, hallSpan[i].y);
+    vec2 q = mod(at + 2.5, 5.0) - 2.5; float h = hallSpan[i].y - 0.45 - p.y;
+    float lit = 1.0 / (1.0 + dot(q, q) * 0.2 + h * h * 0.09);
+    hallLight = (hallSpan[i].z > 0.5 ? vec3(1.0, 0.72, 0.44) : vec3(0.62, 0.9, 1.0)) * (0.09 + lit * hallSpan[i].w) * here;
+    return here;
+  }
+  float under(vec3 p) { return smoothstep(-0.35, -1.3, p.y) * smoothstep(17.0, 13.0, p.z); }
+  vec3 warmth(vec3 p, float inside, float below) {
+    float line = p.x < -13.0 ? -17.3 : p.x > 20.0 ? 24.3 : p.z < -13.8 ? -6.5 : -0.3;
+    vec2 q = abs(p.z + 12.1) < 1.95 ? vec2(mod(p.x + 3.0, 6.0) - 3.0, p.z + 12.1) : vec2(p.x - line, mod(p.z + 2.4, 6.0) - 3.0);
+    float h = -0.75 - p.y; float cave = 1.0 / (1.0 + dot(q, q) * 0.45 + h * h * 0.18);
+    vec3 lamp = mix(vec3(1.0, 0.36, 0.2), vec3(0.45, 1.0, 0.72), step(0.5, fract(p.x * 0.0833 + p.z * 0.0833 + 0.3)));
+    return hallLight * inside + mix(vec3(1.0, 0.74, 0.46), lamp, 0.3) * below * (0.05 + cave * 1.5);
+  }`;
+
 const RIPPLES = /* glsl */`
   vec2 dropRing(vec2 at, float seed) { vec2 cell = floor(at); vec2 p = fract(at) - 0.5; float k = fract(sin(dot(cell + seed, vec2(41.3, 289.1))) * 43758.55); float t = fract(airTime * 0.85 + k); p -= (vec2(k, fract(k * 17.3)) - 0.5) * 0.5; float d = length(p); float ring = sin((d - t * 0.42) * 60.0) * smoothstep(0.06, 0.0, abs(d - t * 0.42)) * (1.0 - t); return p / max(d, 0.01) * ring; }
   vec2 rainRings(vec2 p) { return dropRing(p * 2.6, 1.0) + dropRing(p * 3.7 + 0.37, 7.0) + dropRing(p * 5.3 + 0.71, 13.0) * 0.7; }`;
 
-export function dress(material, shared, { ground = false, wet = 0, lights = true, deep = 0, steps = 0, cold = 0 } = {}) {
+export function dress(material, shared, { ground = false, wet = 0, lights = true, deep = 0, steps = 0, cold = 0, halls = false } = {}) {
+  const roofed = cold || halls;
   const sunk = deep > 0 && steps > 0;
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, shared);
@@ -445,10 +499,12 @@ export function dress(material, shared, { ground = false, wet = 0, lights = true
         vec2 deepUv;
         ${AIR}
         ${cold ? `${COLD}
-        float inRoom; float below; float flakes = 0.0;` : ''}
+        float inRoom; float below; float flakes = 0.0;` : halls ? `${HALLS}
+        float inRoom; float below;` : ''}
         ${ground && wet ? RIPPLES : ''}`)
       .replace('#include <map_fragment>', `
         deepUv = vMapUv;
+        ${halls ? 'inRoom = indoors(vSpot); below = under(vSpot); float openAir = 1.0 - max(inRoom, below);' : ''}
         ${sunk ? `
         float sinkFar = distance(vSpot, cameraPosition);
         if (sinkFar < 15.0) {
@@ -470,7 +526,7 @@ export function dress(material, shared, { ground = false, wet = 0, lights = true
         vec3 again = texture2D(map, vMapUv * 0.37 + 0.21).rgb;
         paint.rgb = mix(paint.rgb, paint.rgb * again * 1.55, 0.6);
         float ways = smoothstep(0.69 - rainNow * 0.13, 0.8 - rainNow * 0.11, macro * 0.72 + patches * 0.42 - texture2D(normalMap, deepUv).a * 0.12 + 0.06);
-        puddle = ways * wetness;
+        puddle = ways * wetness${halls ? ' * openAir' : ''};
         paint.rgb *= mix(1.0, 0.45, puddle) * mix(1.0, 0.78 - rainNow * 0.14, wetness * 0.6);` : ''}
         diffuseColor.rgb *= paint.rgb * mix(0.74, 1.16, macro) * mix(0.92, 1.06, patches);`)
       .replace('#include <color_fragment>', `diffuseColor.rgb *= mix(vec3(1.0), vColor.rgb, clamp(paint.a, 0.0, 1.0));${cold ? `
@@ -485,12 +541,12 @@ export function dress(material, shared, { ground = false, wet = 0, lights = true
       .replace('#include <roughnessmap_fragment>', `
         vec4 packedMap = texture2D(roughnessMap, deepUv);
         float roughnessFactor = clamp(roughness * packedMap.g * mix(0.86, 1.12, patches), 0.05, 1.0);
-        roughnessFactor *= 1.0 - rainNow * ${ground ? '0.42' : '0.3 * smoothstep(-0.3, 0.6, vFace.y + 0.35)'};
+        roughnessFactor *= 1.0 - rainNow * ${halls ? 'openAir * ' : ''}${ground ? '0.42' : '0.3 * smoothstep(-0.3, 0.6, vFace.y + 0.35)'};
         roughnessFactor = mix(roughnessFactor, 0.05, puddle);`)
       .replace('#include <normal_fragment_maps>', `${THREE.ShaderChunk.normal_fragment_maps.replaceAll('vNormalMapUv', 'deepUv')}
         normal = normalize(mix(normal, normalize(vNormal), puddle * 0.96));
         ${cold ? 'normal = normalize(mix(normal, normalize(vNormal), flakes * 0.65));' : ''}
-        ${ground && wet ? 'if (rainNow > 0.02) { vec2 rings = rainRings(vSpot.xz) * rainNow * smoothstep(17.0, 4.0, distance(vSpot, cameraPosition)); normal = normalize(normal + (viewMatrix * vec4(rings.x, 0.0, rings.y, 0.0)).xyz * mix(0.05, 0.2, puddle)); }' : ''}`)
+        ${ground && wet ? `if (rainNow > 0.02) { vec2 rings = rainRings(vSpot.xz) * rainNow * smoothstep(17.0, 4.0, distance(vSpot, cameraPosition))${halls ? ' * openAir' : ''}; normal = normalize(normal + (viewMatrix * vec4(rings.x, 0.0, rings.y, 0.0)).xyz * mix(0.05, 0.2, puddle)); }` : ''}`)
       .replace('#include <aomap_fragment>', `
         vec2 floorAt = vSpot.xz / bakedSize + 0.5;
         float shade = packedMap.r;
@@ -501,17 +557,17 @@ export function dress(material, shared, { ground = false, wet = 0, lights = true
           float facing = saturate(dot(normal, normalize(vViewPosition))); float strong = (0.035 + 0.965 * pow(1.0 - facing, 5.0)) * mix(1.0, 0.3, smoothstep(0.1, 0.75, roughnessFactor));
           reflectedLight.indirectSpecular = min(textureLod(mirrorMap, seen.xy / seen.w + bent * 0.09, roughnessFactor * 6.5).rgb, vec3(8.0)) * strong * 1.8;
         }` : ''}
-        ${cold ? 'shade *= mix(1.0, 0.2, inRoom) * mix(1.0, 0.07, below);' : ''}
+        ${roofed ? `shade *= mix(1.0, ${halls ? '0.13' : '0.2'}, inRoom) * mix(1.0, 0.07, below);` : ''}
         reflectedLight.indirectDiffuse *= shade;
         reflectedLight.indirectSpecular *= mix(shade, 1.0, 0.3);
         reflectedLight.directDiffuse *= mix(1.0, shade, 0.35);
         ${lights ? `
         vec3 spill = texture2D(bakedLight, ${ground ? 'floorAt' : '(vSpot.xz + vFace.xz * 0.9) / bakedSize + 0.5'}).rgb;
         spill *= spill * ${ground ? '3.2' : '2.6 * exp(-max(0.0, vSpot.y) * 0.55) * (0.65 + 0.35 * max(0.0, -vFace.y + 0.4))'};
-        ${cold ? 'spill *= (1.0 - below) * (1.0 - inRoom); if (inRoom + below > 0.004) spill += warmth(vSpot, inRoom, below) * 1.25 * packedMap.r;' : ''}
+        ${roofed ? 'spill *= (1.0 - below) * (1.0 - inRoom); if (inRoom + below > 0.004) spill += warmth(vSpot, inRoom, below) * 1.25 * packedMap.r;' : ''}
         reflectedLight.indirectDiffuse += spill * diffuseColor.rgb;` : ''}`)
       .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.rgb = throughAir(gl_FragColor.rgb, vSpot);');
   };
-  material.customProgramCacheKey = () => `dress${ground}${lights}${wet > 0}${sunk ? steps : 0}${cold}`;
+  material.customProgramCacheKey = () => `dress${ground}${lights}${wet > 0}${sunk ? steps : 0}${cold}${halls}`;
   return material;
 }

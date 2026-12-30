@@ -1,4 +1,5 @@
 import { FROST } from './frost-map.js';
+import { HARBOR, lightAt } from './harbor-map.js';
 
 export const EYE = 1.55;
 export const RADIUS = 0.4;
@@ -41,60 +42,92 @@ const ARENA = {
   lanes: [],
 };
 
-const HARBOR = {
-  id: 'harbor',
-  name: 'Neon Harbor',
-  half: 36,
-  crowd: 8,
-  boxes: [
-    box(0, 0, 11, 11, 1.2, 'core'), box(0, 0, 6, 6, 3.2, 'core'), box(0, 0, 2.6, 2.6, 5.2, 'tower'),
-    ...mirrored(
-      box(13.75, 0, 16.5, 2.6, 0.3, 'bridge', 3), box(24, 0, 4, 4, 3.3, 'tower'),
-      box(14, 0, 1.2, 1.2, 3, 'pillar'),
-      box(0, 31, 9, 1, 3, 'wall'), box(6.5, 11, 1.2, 1.2, 2.6, 'pillar'), box(-6.5, 11, 1.2, 1.2, 2.6, 'pillar'),
-      box(14, 12, 6, 2.4, 2.6, 'lime'), box(20.5, 16.5, 2.4, 6, 2.6, 'pink'), box(28, 11, 6, 2.4, 2.6, 'orange'),
-      box(12, 22, 2.4, 6, 2.6, 'orange'), box(20, 27, 6, 2.4, 2.6, 'blue'), box(20, 27, 6, 2.4, 2.6, 'pink', 2.6), box(30.5, 22, 2.4, 6, 2.6, 'lime'),
-      box(25.5, 20, 2, 2, 1.2, 'crate'), box(9, 15.5, 2, 2, 1.2, 'crate'), box(8, 28, 3, 1.4, 1.2, 'crate'), box(27, 31, 2, 2, 1.2, 'crate'), box(16, 31, 2, 2, 1.2, 'crate'),
-      box(-14, 11, 2.4, 6, 2.6, 'blue'), box(-20.5, 13, 6, 2.4, 2.6, 'orange'), box(-29, 15, 2.4, 6, 2.6, 'pink'),
-      box(-13, 21, 6, 2.4, 2.6, 'lime'), box(-22.5, 22, 2.4, 6, 2.6, 'blue'), box(-12, 30, 2.4, 6, 2.6, 'pink'), box(-29, 29, 6, 2.4, 2.6, 'orange'),
-      box(-20, 30, 2, 2, 1.2, 'crate'), box(-9, 16.5, 2, 2, 1.2, 'crate'), box(-18, 26, 2, 2, 1.2, 'crate'), box(-26, 8, 2, 2, 1.2, 'crate'), box(-30, 22.5, 2, 2, 1.2, 'crate'),
-    ),
-  ],
-  spawns: [[33, 33], [-33, -33], [33, -33], [-33, 33], [0, 27], [0, -27], [31, 5], [-31, -5], [16, 17], [-16, -17], [-26, 18.5], [26, -18.5]],
-  pickups: [
-    { x: 0, z: 0, y: 5.2, kind: 'mega' },
-    ...spin([{ x: 24, z: 0, y: 3.3, kind: 'charge' }, { x: 16, z: 21, y: 0, kind: 'heal' }, { x: -17, z: 17, y: 0, kind: 'charge' }, { x: -26, z: 25.5, y: 0, kind: 'heal' }, { x: 20, z: 27, y: 5.2, kind: 'charge' }]),
-  ],
-  pads: spin([{ x: 0, z: 4.3, y: 1.2, v: 14 }, { x: 24, z: 3.6, y: 0, v: 12.2 }, { x: 20, z: 23.8, y: 0, v: 14.6 }, { x: -17.5, z: 21, y: 0, v: 11.6 }]),
-  cells: spin([{ x: 4.6, z: 4.6, y: 1.2 }, { x: 10, z: 8, y: 0 }, { x: 24, z: 14, y: 0 }, { x: 16.5, z: 24, y: 0 }, { x: 28, z: 26, y: 0 }, { x: -18, z: 9, y: 0 }, { x: -25.5, z: 26, y: 0 }, { x: -9, z: 24, y: 0 }]),
-  warps: [{ x: 33.5, z: 0, to: 1 }, { x: -33.5, z: 0, to: 0 }, { x: 0, z: 34, to: 3 }, { x: 0, z: -34, to: 2 }],
-  lanes: spin([{ x: 0, z: 19, w: 3, d: 15 }]),
-};
-
 export const MAPS = { arena: ARENA, harbor: HARBOR, frost: FROST };
 /* How high the bare ground is. Only maps with hills or tunnels have a land function. */
 export const floorAt = (map, x, z) => (map.land ? map.land(x, z) : 0);
-/* A world's own copy of a map, with the ice walls that are standing right now. */
+/* A world's own copy of a map, with the walls and doors that are standing right now, and its moving parts. */
 export const liveMap = (id) => {
   const map = { ...MAPS[id] };
   map.still = map.boxes;
   map.standing = new Set((map.ice ?? []).map((b) => b.ice));
   Object.defineProperties(map, { nodes: { get: () => MAPS[id].nodes }, links: { get: () => MAPS[id].links } });
+  map.shut = new Set((map.doors ?? []).map((d) => d.door));
+  map.movers = Object.entries(map.gear ?? {}).map(([part, g]) => ({ ...g.box, ...g.at(0), at: g.at, part, dx: 0, dz: 0 }));
+  map.lit = 0;
   refreshIce(map);
   return map;
 };
 export function refreshIce(map) {
-  if (map.ice) map.boxes = [...map.still, ...map.ice.filter((b) => map.standing.has(b.ice))];
+  if (!map.ice) return;
+  map.loose = [...map.ice.filter((b) => map.standing.has(b.ice)), ...(map.doors ?? []).filter((d) => map.shut.has(d.door)), ...(map.lit ? [map.light] : []), ...map.movers];
+  map.boxes = [...map.still, ...map.loose];
 }
+
+/* Puts lifts, the hanging platform and the light bridge where the clock says they are. */
+export function runGear(map, now) {
+  if (!map.gear) return;
+  map.clock = now;
+  for (const m of map.movers) {
+    const next = m.at(now / 1000);
+    Object.assign(m, { dx: next.x - m.x, dz: next.z - m.z, x: next.x, y: next.y, z: next.z });
+  }
+  const lit = lightAt(now);
+  if (!!lit !== !!map.lit) {
+    map.lit = lit;
+    refreshIce(map);
+  } else map.lit = lit;
+}
+
+/* Someone on a moving platform or a conveyor belt goes along with it. */
+export function ride(map, body, dt) {
+  if (!map.gear || !body.grounded) return;
+  const m = map.movers.find((q) => over(q, body.x, body.z, 0.22) && Math.abs(q.y + q.h - body.y) < 0.2);
+  if (m && Math.abs(m.dx) + Math.abs(m.dz) < 1) {
+    body.x += m.dx;
+    body.z += m.dz;
+    return;
+  }
+  const belt = map.belts.find((q) => over(q, body.x, body.z, 0) && Math.abs(q.y - body.y) < 0.12);
+  if (belt) {
+    body.x += belt.vx * dt;
+    body.z += belt.vz * dt;
+  }
+}
+/* True close to anything that moves people. The server allows a little more there, because clocks are never exactly equal. */
+export const ridingAt = (map, x, z, y) => !!map.gear && (map.movers.some((q) => over(q, x, z, 0.9) && Math.abs(q.y + q.h - y) < 1) || map.belts.some((q) => over(q, x, z, 0.9) && Math.abs(q.y - y) < 0.6));
+
+/* The fixed boxes near a spot. Big maps have hundreds of them, so they are sorted into squares once. */
+const GRID = 4;
+const squares = new WeakMap();
+function nearBy(map, x, z) {
+  const list = map.still;
+  if (!list) return map.boxes;
+  let grid = squares.get(list);
+  if (!grid) squares.set(list, grid = new Map());
+  const [i, k] = [Math.floor(x / GRID), Math.floor(z / GRID)];
+  const key = i * 4096 + k;
+  let found = grid.get(key);
+  if (!found) {
+    const [cx, cz] = [(i + 0.5) * GRID, (k + 0.5) * GRID];
+    found = list.filter((b) => Math.abs(b.x - cx) < b.w / 2 + GRID / 2 + 1.2 && Math.abs(b.z - cz) < b.d / 2 + GRID / 2 + 1.2);
+    grid.set(key, found);
+  }
+  return found;
+}
+const LOOSE = [];
 export const cleanMap = (id) => (typeof id === 'string' && Object.hasOwn(MAPS, id) ? id : 'arena');
 
-export function settle(map, x, z, y = 0) {
+/* fixed: leaves out moving parts. */
+export function settle(map, x, z, y = 0, fixed = false) {
   const edge = map.half - RADIUS;
   let px = Math.max(-edge, Math.min(edge, x));
   let pz = Math.max(-edge, Math.min(edge, z));
+  const close = nearBy(map, px, pz);
+  const loose = (map.still && map.loose) || LOOSE;
   for (let pass = 0; pass < 2; pass += 1) {
-    for (const b of map.boxes) {
-      if (b.y >= y + TALL || b.y + b.h <= y + STEP) continue;
+    for (let n = 0; n < close.length + loose.length; n += 1) {
+      const b = n < close.length ? close[n] : loose[n - close.length];
+      if (b.soft || (fixed && b.at) || b.y >= y + TALL || b.y + b.h <= y + STEP) continue;
       const nx = Math.max(b.x - b.w / 2, Math.min(b.x + b.w / 2, px));
       const nz = Math.max(b.z - b.d / 2, Math.min(b.z + b.d / 2, pz));
       const dx = px - nx;
@@ -124,24 +157,28 @@ const over = (b, x, z, pad) => Math.abs(x - b.x) < b.w / 2 + pad && Math.abs(z -
 
 export function groundAt(map, x, z, y) {
   let best = floorAt(map, x, z);
-  for (const b of map.boxes) {
+  const close = nearBy(map, x, z);
+  const loose = (map.still && map.loose) || LOOSE;
+  for (let n = 0; n < close.length + loose.length; n += 1) {
+    const b = n < close.length ? close[n] : loose[n - close.length];
     const top = b.y + b.h;
+    if (b.soft) continue;
     if (top > best && top <= y + STEP + 0.001 && over(b, x, z, 0.22)) best = top;
   }
   return best;
 }
 
 export const padAt = (map, x, z, y) => map.pads.find((p) => Math.abs(y - p.y) < 0.3 && Math.hypot(p.x - x, p.z - z) < 0.95);
-export const laneAt = (map, x, z, y) => map.lanes.some((l) => y < 0.3 && Math.abs(x - l.x) < l.w / 2 && Math.abs(z - l.z) < l.d / 2);
+export const laneAt = (map, x, z, y) => map.lanes.some((l) => y < 0.3 && y > -0.3 && Math.abs(x - l.x) < l.w / 2 && Math.abs(z - l.z) < l.d / 2);
 
 export function glide(map, body, dx, dz, dt) {
   [body.x, body.z] = settle(map, body.x + dx, body.z + dz, body.y);
   const floor = groundAt(map, body.x, body.z, body.y);
-  body.vy = Math.max(-20, body.vy - GRAVITY * dt);
+  body.vy = Math.max(-20, body.vy - GRAVITY * (body.weight ?? 1) * dt);
   let y = body.y + body.vy * dt;
   if (body.vy > 0) {
-    for (const b of map.boxes) {
-      if (b.y > body.y + TALL - 0.05 && b.y < y + TALL && over(b, body.x, body.z, 0.2)) {
+    for (const b of [...nearBy(map, body.x, body.z), ...((map.still && map.loose) || LOOSE)]) {
+      if (!b.soft && b.y > body.y + TALL - 0.05 && b.y < y + TALL && over(b, body.x, body.z, 0.2)) {
         y = b.y - TALL;
         body.vy = 0;
       }
@@ -154,7 +191,7 @@ export function glide(map, body, dx, dz, dt) {
     body.vy = 0;
   }
   body.y = y;
-  if (!body.grounded) [body.x, body.z] = settle(map, body.x, body.z, y);
+  if (!body.grounded || map.gear) [body.x, body.z] = settle(map, body.x, body.z, y);
   const pad = body.grounded && padAt(map, body.x, body.z, y);
   if (!pad) return false;
   body.vy = pad.v;
@@ -171,7 +208,8 @@ export function rollBomb(map, b, dt) {
   const size = 0.15;
   const steps = Math.max(1, Math.ceil(dt / 0.011));
   const t = dt / steps;
-  const inside = () => map.boxes.some((q) => Math.abs(b.x - q.x) < q.w / 2 + size && Math.abs(b.z - q.z) < q.d / 2 + size && b.y > q.y - size && b.y < q.y + q.h + size);
+  const inside = () => (map.still ? nearBy(map, b.x, b.z).some(hits) || map.loose?.some(hits) : map.boxes.some(hits));
+  const hits = ((q) => Math.abs(b.x - q.x) < q.w / 2 + size && Math.abs(b.z - q.z) < q.d / 2 + size && b.y > q.y - size && b.y < q.y + q.h + size);
   for (let i = 0; i < steps; i += 1) {
     b.vy -= BOMB.gravity * t;
     for (const [axis, speed] of [['x', 'vx'], ['z', 'vz'], ['y', 'vy']]) {
@@ -245,7 +283,10 @@ export function wallAt(map, from, dir, limit = 90) {
   let best = limit;
   if (map.land) best = landHit(map, from, dir, limit);
   else if (dir[1] < 0) best = Math.min(best, from[1] / -dir[1]);
+  const [x1, x2] = from[0] < from[0] + dir[0] * best ? [from[0], from[0] + dir[0] * best] : [from[0] + dir[0] * best, from[0]];
+  const [z1, z2] = from[2] < from[2] + dir[2] * best ? [from[2], from[2] + dir[2] * best] : [from[2] + dir[2] * best, from[2]];
   for (const b of map.boxes) {
+    if (b.x + b.w / 2 < x1 || b.x - b.w / 2 > x2 || b.z + b.d / 2 < z1 || b.z - b.d / 2 > z2) continue;
     const low = [b.x - b.w / 2, b.y, b.z - b.d / 2];
     const high = [b.x + b.w / 2, b.y + b.h, b.z + b.d / 2];
     let near = 0;
@@ -340,7 +381,7 @@ function footpaths(map) {
         const y = groundAt(map, x, z, start);
         if (start < 0 && y > -1) continue;
         const [sx, sz] = settle(map, x, z, y);
-        if (Math.hypot(sx - x, sz - z) < 0.9 && !busy(sx, sz, y) && !spots.some((p) => Math.hypot(p[0] - sx, p[1] - sz) < 1.4 && Math.abs(p[2] - y) < 1)) spots.push([sx, sz, groundAt(map, sx, sz, y + 0.2)]);
+        if (Math.hypot(sx - x, sz - z) < 0.9 && !busy(sx, sz, y) && !(map.gear && Math.hypot(...settle(map, sx, sz, y).map((v, n) => v - [sx, sz][n])) > 0.02) && !spots.some((p) => Math.hypot(p[0] - sx, p[1] - sz) < 1.4 && Math.abs(p[2] - y) < 1)) spots.push([sx, sz, groundAt(map, sx, sz, y + 0.2)]);
       }
     }
   }

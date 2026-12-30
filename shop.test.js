@@ -338,3 +338,31 @@ test('what costs coins is fair', () => {
   assert.deepEqual(Object.values(PACKS).map((p) => [p.coins, p.cents]), [[500, 199], [1400, 499], [3200, 999], [7000, 1999]]);
   assert.equal(cleanKey('nope'), null);
 });
+
+test('after a match the balance waits for the last coins, and old answers never undo a purchase', async () => {
+  const s = await open();
+  const { key } = await s.call('wallet');
+  const id = idOf(key);
+  const { rev } = await s.call('me', key);
+  const slow = s.bank.later(id, async () => {
+    await new Promise((done) => { setTimeout(done, 120); });
+    return s.bank.change(id, (w, pay) => { pay({ id: 'late', kind: 'match', coins: 400 }); });
+  });
+  const after = await s.call('me', key);
+  assert.equal(after.coins, 900, 'the coins that were on their way are in');
+  assert.ok(after.rev > rev);
+  await slow;
+  s.close();
+
+  globalThis.window ??= {};
+  globalThis.location ??= { origin: 'http://localhost' };
+  const { Wallet } = await import('./public/js/wallet.js');
+  const wallet = new Wallet(() => {});
+  wallet.take({ player: 'BD-1', rev: 5, coins: 900, owned: [] });
+  wallet.take({ player: 'BD-1', rev: 6, coins: 100, owned: ['outfit:foxy'] });
+  wallet.take({ player: 'BD-1', rev: 5, coins: 900, owned: [] });
+  wallet.take({ coins: 880, rev: 4 });
+  assert.deepEqual([wallet.coins, wallet.owned], [100, ['outfit:foxy']]);
+  wallet.take({ player: 'BD-2', rev: 1, coins: 500, owned: [] });
+  assert.deepEqual([wallet.coins, wallet.owned], [500, []], 'another account starts fresh');
+});

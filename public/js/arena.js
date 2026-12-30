@@ -2,6 +2,8 @@ import { THREE, halo } from './scene.js';
 import { surface, dress, Shape, AIR } from './surfaces.js';
 import { Weather } from './weather.js';
 import { LAKE } from './frost-map.js';
+import { HARBOR_KINDS, HARBOR_LAMPS, harborSpots, harborFloor, hallMap, buildHarbor } from './harbor.js';
+import { depthAt } from './harbor-map.js';
 import { WINTER_SKY, WINTER_KINDS, winterFloor, winterSpots, buildWinter } from './frost.js';
 
 const rgb = (hex) => new THREE.Color(hex);
@@ -75,11 +77,7 @@ const THEMES = {
     sky: AURORA_SKY, sun: [0.55, 0.62, -0.56], sunColor: 0xa9d2ff, sunPower: 2.1, ambient: 2, exposure: 1.25,
     air: [0.03, 0.085, 0.105], airGlow: [0.05, 0.1, 0.12], airShape: [16, 0.011, 0.05], wet: 1, stars: 700, rays: 0.7, usual: 0.05,
     floor: { surface: 'slab', tint: 0x8d9aa0, rough: 0.95, tile: 4 }, rim: 0x7d8b92,
-    lights: [[8.6, '#ff4fa5'], [17, '#3dff90']],
-    kinds: {
-      core: ['panel', 0x5f7f99, 0xff6fb5], tower: ['panel', 0x7f98a8, 0xd8ff3e], wall: ['panel', 0x5b7a8c, 0x7fd4ff], bridge: ['panel', 0xd09a48, 0xffb02e], crate: ['crate', 0xffc78f, 0], pillar: ['panel', 0x44606f, 0x5dffa0],
-      lime: ['container', 0x7fae2a, 0], pink: ['container', 0xd0528f, 0], orange: ['container', 0xe0702c, 0], blue: ['container', 0x2f86c9, 0],
-    },
+    lights: [], kinds: HARBOR_KINDS,
   },
 };
 
@@ -135,13 +133,13 @@ function bakeFloor(map, theme, spots) {
       ctx.fillRect(at(x - w / 2) - size * 2, at(z - d / 2), w * scale, d * scale);
     };
     for (const b of map.boxes) {
-      if (b.y > 4 || b.y + b.h < 0.2) continue;
+      if (b.y > 4 || b.y + b.h < 0.2 || (map.gear && b.y < -1)) continue;
       const lifted = b.y > 0.5;
       spread(b.x, b.z, b.w, b.d, lifted ? 3 : 0.7, lifted ? 0.45 : 0.75);
       if (!lifted) spread(b.x, b.z, b.w, b.d, Math.min(3, b.h * 1.1), 0.5);
     }
     for (const s of [-1, 1]) {
-      if (theme.cold) break;
+      if (theme.cold || map.gear) break;
       spread(0, s * (map.half + 0.6), wide, 1.2, 1.6, 0.7);
       spread(s * (map.half + 0.6), 0, 1.2, wide, 1.6, 0.7);
     }
@@ -280,12 +278,17 @@ function decalMesh(map, id, shared) {
   };
   const flat = (tile, x, y, z, size, turn = 0, tint) => stamp(tile, new THREE.Vector3(x, y + 0.013 + random() * 0.004, z), new THREE.Vector3(Math.cos(turn), 0, Math.sin(turn)), new THREE.Vector3(Math.sin(turn), 0, -Math.cos(turn)), size, size, tint);
   map.pads.forEach((p) => flat(0, p.x, p.y + (id === 'frost' ? 0.09 : 0), p.z, 3));
-  if (id !== 'frost') for (let i = 0; i < map.half * 1.3; i += 1) flat(9 + (i % 3), (random() - 0.5) * map.half * 1.9, 0, (random() - 0.5) * map.half * 1.9, 2 + random() * 4, random() * 7);
+  const solid = (x, z, r) => id !== 'harbor' || [[0, 0], [r, r], [-r, r], [r, -r], [-r, -r]].every(([a, b]) => depthAt(x + a, z + b) === null);
+  if (id !== 'frost') for (let i = 0; i < map.half * 1.3; i += 1) {
+    const [x, z, size, turn] = [(random() - 0.5) * map.half * 1.9, (random() - 0.5) * map.half * 1.9, 2 + random() * 4, random() * 7];
+    if (solid(x, z, size / 2)) flat(9 + (i % 3), x, 0, z, size, turn);
+  }
   if (id !== 'frost') [[0.62, 0.62], [-0.62, 0.62], [-0.62, -0.62], [0.62, -0.62]].forEach(([x, z], i) => {
     const spot = [x * map.half, z * map.half];
-    if (!map.boxes.some((b) => Math.abs(b.x - spot[0]) < b.w / 2 + 1.6 && Math.abs(b.z - spot[1]) < b.d / 2 + 1.6)) flat(5 + i, spot[0], 0, spot[1], 3.2, 0, 0xb8b0a6);
+    if (!map.boxes.some((b) => Math.abs(b.x - spot[0]) < b.w / 2 + 1.6 && Math.abs(b.z - spot[1]) < b.d / 2 + 1.6) && solid(...spot, 1.6)) flat(5 + i, spot[0], 0, spot[1], 3.2, 0, 0xb8b0a6);
   });
-  if (id !== 'frost') flat(13, 0, 1.1 + (id === 'harbor' ? 2.1 : 0), 1.7, 1.4);
+  if (id === 'harbor') { flat(13, -6.6, 1.05, 0.4, 2.2); flat(13, 29.6, 8.4, -2.2, 2.4); }
+  else if (id !== 'frost') flat(13, 0, 1.1, 1.7, 1.4);
   let count = 0;
   for (const b of map.boxes) {
     if (!['lime', 'pink', 'orange', 'blue'].includes(b.kind)) continue;
@@ -441,6 +444,7 @@ function ocean(half, shared, steps) {
       }`,
     fragmentShader: `uniform float time; uniform float dock; uniform sampler2D skyMap; uniform sampler2D ripples; uniform sampler2D bakedLight; uniform float bakedSize; uniform vec3 moonlight; uniform sampler2D mirrorMap; uniform mat4 mirrorMatrix; uniform float mirrorOn; varying vec3 vSpot; varying vec3 vN; ${NOISE} ${AIR}
       vec3 skyAt(vec3 d, float blur) { return textureLod(skyMap, vec2(atan(d.z, d.x) * 0.15915494 + 0.5, asin(clamp(d.y, -1.0, 1.0)) * 0.31830989 + 0.5), blur).rgb; }
+      float block(vec2 p, vec2 at, vec2 size) { vec2 d = abs(p - at) - size; return max(d.x, d.y); }
       float chop(vec2 p) { return value(p * 1.3 + time * vec2(0.5, 0.3)) + 0.6 * value(p * 2.9 - time * vec2(0.4, 0.7)) + 0.35 * value(p * 6.1 + time * vec2(-0.9, 0.6)); }
       void main() {
         vec3 view = cameraPosition - vSpot; float far = length(view); view /= far;
@@ -451,7 +455,9 @@ function ocean(half, shared, steps) {
         float facing = max(0.0, dot(n, view));
         float fresnel = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
         vec3 bounce = reflect(-view, n); bounce.y = abs(bounce.y) + 0.015;
-        vec2 off = abs(p) - dock; float edge = max(off.x, off.y);
+        float edge = min(block(p, vec2(0.0, -8.7), vec2(41.2, 32.5)), block(p, vec2(-35.6, 8.0), vec2(5.6, 33.2)));
+        if (edge < -0.35 && !(p.x > 23.9 && p.x < 29.6 && p.y > 19.0)) discard;
+        edge = min(max(edge, 0.0), max(0.0, block(p, vec2(-4.0, 35.8), vec2(24.4, 5.8))));
         float shallow = exp(-max(0.0, edge) * 0.16);
         vec3 body = mix(vec3(0.003, 0.018, 0.028), vec3(0.012, 0.085, 0.09), shallow) + vec3(0.0, 0.05, 0.045) * max(0.0, vSpot.y + 1.7) * 1.4;
         vec3 seen = skyAt(bounce, 2.0);
@@ -706,12 +712,10 @@ export function buildArena(map, renderer, preset) {
   const harbor = map.id === 'harbor';
   const frost = map.id === 'frost';
 
-  const lamps = harbor
-    ? [-0.72, -0.24, 0.24, 0.72].flatMap((p) => [[p * half, -half - 0.35, 0], [p * half, half + 0.35, Math.PI], [-half - 0.35, p * half, Math.PI / 2], [half + 0.35, p * half, -Math.PI / 2]])
-    : [];
+  const lamps = harbor ? HARBOR_LAMPS : [];
   const spots = [
     ...map.pads.map((p) => [p.x, p.z, 4.2, 0xffa020, 0.8]),
-    ...(frost ? winterSpots() : []),
+    ...(frost ? winterSpots() : harbor ? harborSpots() : []),
     ...map.cells.filter((c) => c.y > -1).map((c) => [c.x, c.z, 3.2, 0xff7a30, 0.42]),
     ...map.warps.map((w) => [w.x, w.z, 5, w.x ? 0x4fbcff : 0xff4fa5, 0.9]),
     ...map.pickups.filter((p) => p.y > -1).map((p) => [p.x, p.z, 3, { heal: 0x4dff90, charge: 0xffc820, shield: 0x3aa8ff, mega: 0xff4fa5 }[p.kind], 0.5]),
@@ -722,6 +726,11 @@ export function buildArena(map, renderer, preset) {
     mirrorMap: { value: null }, mirrorMatrix: { value: new THREE.Matrix4() }, mirrorOn: { value: 0 }, rainNow: { value: 0 }, snowNow: { value: 0 }, mirrorY: { value: 0 }, airTime: { value: 0 },
     bakedLight: { value: baked.light }, bakedShade: { value: baked.shade }, bakedSize: { value: baked.wide }, skyMap: { value: sky.map }, sunWay: { value: sunWay },
     rooms: { value: [0, 1, 2, 3].map((i) => { const [x0, x1, z0, z1] = map.rooms?.[i] ?? [900, 900, 900, 900]; return new THREE.Vector4((x0 + x1) / 2, (z0 + z1) / 2, (x1 - x0) / 2, (z1 - z0) / 2); }) }, roomTop: { value: [3.7, 3.5, 4.7, 3.1] },
+    ...(harbor && {
+      hallMap: { value: hallMap(map) }, hallWide: { value: map.half * 2 + 8 },
+      halls: { value: map.rooms.map(([x0, x1, z0, z1]) => new THREE.Vector4((x0 + x1) / 2, (z0 + z1) / 2, (x1 - x0) / 2, (z1 - z0) / 2)) },
+      hallSpan: { value: map.rooms.map(([, , , , , low, top], i) => new THREE.Vector4(low, top + 0.02, map.warm[i] ? 1 : 0, map.bright[i])) },
+    }),
     airColor: { value: new THREE.Vector3(...theme.air) }, airGlow: { value: new THREE.Vector3(...theme.airGlow) }, airShape: { value: new THREE.Vector3(...theme.airShape) },
   };
 
@@ -740,7 +749,7 @@ export function buildArena(map, renderer, preset) {
   const material = (name, options = {}) => {
     const { color, normal, packed } = surface(name, preset.texture, preset.anisotropy);
     const m = new THREE.MeshStandardMaterial({ map: color, normalMap: normal, roughnessMap: packed, metalnessMap: packed, roughness: 1, metalness: 1, vertexColors: true, ...options });
-    return dress(m, shared, { deep: { block: 0.075, crate: 0.05, container: 0.05 }[name] ?? 0, steps: preset.deep, cold: theme.cold ?? 0 });
+    return dress(m, shared, { deep: { block: 0.075, crate: 0.05, container: 0.05 }[name] ?? 0, steps: preset.deep, cold: theme.cold ?? 0, halls: harbor });
   };
   const makeFloor = () => {
   const floorShape = new Shape();
@@ -753,10 +762,14 @@ export function buildArena(map, renderer, preset) {
   floor.layers.set(1);
   group.add(floor);
   };
-  if (!frost) makeFloor();
+  if (harbor) harborFloor({ group, half, preset, dress, shared, theme });
+  else if (!frost) makeFloor();
 
   const shapes = {};
-  const put = (name, options) => (shapes[name] ??= new Shape()).box(options);
+  /* The harbor is cut into four parts, so the graphics chip can skip those that are out of view. */
+  const spotOf = (name, x, z) => (harbor ? `${name}@${x < -8 ? 0 : 1}${z < 4 ? 0 : 1}` : name);
+  const put = (name, options) => (shapes[spotOf(name, options.x, options.z)] ??= new Shape()).box(options);
+  const steel = (geometry, m, tint) => (shapes[spotOf('panel', m.elements[12], m.elements[14])] ??= new Shape()).add(geometry, m, tint);
   const strips = new Shape();
   const trace = (b, color, power = 1) => {
     const y = b.y + b.h - 0.1;
@@ -771,9 +784,9 @@ export function buildArena(map, renderer, preset) {
     const [name, tint, edge] = theme.kinds[b.kind];
     const shift = new THREE.Color(tint).offsetHSL((random() - 0.5) * 0.015, (random() - 0.5) * 0.08, (random() - 0.5) * 0.05);
     const sunk = frost && ['vault', 'concrete'].includes(b.kind) && b.y + b.h < 0.05 ? 0.14 : 0;
-    put(name, { ...b, h: b.h - sunk, bevel: name === 'block' ? 0.05 : name === 'crate' ? 0.025 : 0.04, tint: shift, uv: name === 'crate' ? 'face' : name === 'container' ? 'container' : 'world', tile: name === 'block' ? 2.4 : 2 });
+    put(name, { ...b, h: b.h - sunk, bevel: name === 'block' ? 0.05 : name === 'crate' ? 0.025 : 0.04, tint: shift, uv: name === 'crate' ? 'face' : name === 'container' && !['shed', 'shedroof', 'hutroof', 'shell'].includes(b.kind) ? 'container' : 'world', tile: name === 'block' ? 2.4 : name === 'container' ? 2.6 : 2 });
     if (edge) trace(b, edge);
-    if (name === 'container') {
+    if (name === 'container' && !['shed', 'shedroof', 'hutroof', 'shell'].includes(b.kind)) {
       for (const sx of [-1, 1]) for (const sz of [-1, 1]) put('panel', { x: b.x + sx * (b.w / 2 - 0.05), z: b.z + sz * (b.d / 2 - 0.05), y: b.y, w: 0.13, h: b.h + 0.012, d: 0.13, bevel: 0.015, tint: shift.clone().multiplyScalar(0.6) });
       const long = b.w > b.d;
       for (const k of [-0.3, 0.3, -0.75, 0.75]) put('panel', { x: b.x + (long ? b.w / 2 + 0.01 : k), z: b.z + (long ? k : b.d / 2 + 0.01), y: b.y + 0.12, w: long ? 0.045 : 0.04, h: b.h - 0.24, d: long ? 0.04 : 0.045, bevel: 0.01, tint: 0xb9c2c6 });
@@ -785,64 +798,7 @@ export function buildArena(map, renderer, preset) {
   }
 
   if (harbor) {
-    for (const s of [-1, 1]) {
-      const [long, off] = [half * 2 + 2.4, s * (half + 0.55)];
-      put('block', { x: 0, z: off, y: -2.6, w: long, h: 3.35, d: 0.7, tint: theme.rim, tile: 2.4, bevel: 0.05 });
-      put('block', { x: off, z: 0, y: -2.6, w: 0.7, h: 3.35, d: long, tint: theme.rim, tile: 2.4, bevel: 0.05 });
-      for (const y of [0.98, 1.22]) {
-        put('panel', { x: 0, z: off, y, w: long, h: 0.05, d: 0.05, bevel: 0.012, tint: 0xd8c25a });
-        put('panel', { x: off, z: 0, y, w: 0.05, h: 0.05, d: long, bevel: 0.012, tint: 0xd8c25a });
-      }
-      for (let p = -half; p <= half; p += 3) {
-        put('panel', { x: p, z: off, y: 0.7, w: 0.07, h: 0.58, d: 0.07, bevel: 0.012, tint: 0xd8c25a });
-        put('panel', { x: off, z: p, y: 0.7, w: 0.07, h: 0.58, d: 0.07, bevel: 0.012, tint: 0xd8c25a });
-      }
-      strips.box({ x: 0, z: s * (half + 0.19), y: 0.6, w: half * 2, h: 0.04, d: 0.03, bevel: 0.004, tint: 0x5dffa0, power: 0.7 });
-      strips.box({ x: s * (half + 0.19), z: 0, y: 0.6, w: 0.03, h: 0.04, d: half * 2, bevel: 0.004, tint: 0x5dffa0, power: 0.7 });
-    }
-    for (const [x, z, turn] of lamps) {
-      const [ix, iz] = [Math.sin(turn), Math.cos(turn)];
-      put('panel', { x, z, y: 0.7, w: 0.14, h: 4.9, d: 0.14, bevel: 0.03, tint: 0x4d5a62 });
-      put('panel', { x: x + ix * 0.75, z: z + iz * 0.75, y: 5.5, w: 0.1 + Math.abs(ix) * 1.5, h: 0.09, d: 0.1 + Math.abs(iz) * 1.5, bevel: 0.02, tint: 0x4d5a62 });
-      put('panel', { x: x + ix * 1.5, z: z + iz * 1.5, y: 5.4, w: 0.36, h: 0.12, d: 0.36, bevel: 0.03, tint: 0x3a444a });
-      strips.box({ x: x + ix * 1.5, z: z + iz * 1.5, y: 5.37, w: 0.28, h: 0.035, d: 0.28, bevel: 0.005, tint: 0xffc890, power: 2 });
-    }
-    const crane = (x, z, turn) => {
-      const place = (px, y, pz, w, h, d, tint = 0xd8452e) => {
-        const c = Math.cos(turn), s = Math.sin(turn);
-        put('panel', { x: x + px * c + pz * s, z: z - px * s + pz * c, y, w, h, d, turn, bevel: 0.05, tint });
-      };
-      place(0, -3, 0, 12, 3.4, 9, 0x6b747a);
-      for (const a of [-1, 1]) for (const b of [-1, 1]) place(a * 4, 0.4, b * 2.6, 0.7, 15, 0.7);
-      for (const b of [-1, 1]) { place(0, 5.4, b * 2.6, 8, 0.5, 0.5); place(0, 15.2, b * 2.6, 24, 0.8, 0.6); }
-      for (const a of [-1, 1]) { place(a * 4, 5.4, 0, 0.5, 0.5, 5.4); place(a * 4, 15, 0, 0.6, 0.6, 5.4); place(a * 1.6, 16, 0, 0.5, 6, 0.5); }
-      place(0, 21.6, 0, 4, 0.5, 0.7);
-      place(-6.5, 13.4, 0, 2.2, 1.9, 2.4, 0xe8e0d0);
-      place(-9, 8.6, 0, 0.12, 6.6, 0.12, 0x2c3338);
-      place(-9, 7.1, 0, 2.4, 1.5, 5.8, 0x2f86c9);
-    };
-    crane(-14, half + 9, 0);
-    crane(half + 9, 14, Math.PI / 2);
-    const [sx, sz] = [6, -half - 19];
-    const hull = new Shape();
-    hull.tint.set(0x7c2a26);
-    const line = [[-26, 0], [-25, 3.4], [16, 4.4], [27, 0], [16, -4.4], [-25, -3.4]];
-    const low = line.map(([x, z]) => [x * 0.93, z * 0.82]);
-    line.forEach((p, i) => {
-      const q = line[(i + 1) % 6];
-      const [a, b] = [low[i], low[(i + 1) % 6]];
-      const n = new THREE.Vector3(-(q[1] - p[1]), 0.1, q[0] - p[0]).normalize();
-      if (n.x * (p[0] + q[0]) + n.z * (p[1] + q[1]) < 0) n.set(-n.x, n.y, -n.z);
-      const ids = [[a, -2.4], [b, -2.4], [q, 3.6], [p, 3.6]].map(([v, y], k) => hull.point(v[0] + sx, y, v[1] + sz, n.x, n.y, n.z, v[0] / 4, y / 4, 9));
-      hull.index.push(ids[0], ids[1], ids[2], ids[0], ids[2], ids[3], ids[0], ids[2], ids[1], ids[0], ids[3], ids[2]);
-    });
-    shapes.hull = hull;
-    put('panel', { x: sx - 4, z: sz, y: 2.7, w: 40, h: 0.5, d: 6.6, tint: 0x5a4a46 });
-    put('panel', { x: sx - 21, z: sz, y: 3.2, w: 5, h: 8, d: 6, tint: 0xe6e2d8 });
-    put('panel', { x: sx - 20.6, z: sz, y: 11.2, w: 6, h: 1.8, d: 8, tint: 0xe6e2d8 });
-    strips.box({ x: sx - 17.6, z: sz, y: 11.8, w: 0.1, h: 0.7, d: 7.4, tint: 0xffd9a0, power: 1.1 });
-    const paints = [0x7fae2a, 0xd0528f, 0xe0702c, 0x2f86c9, 0xb9b2a4];
-    for (let i = 0; i < 5; i += 1) for (let k = -1; k <= 1; k += 1) for (let y = 0; y < 1 + Math.floor(random() * 3); y += 1) put('container', { x: sx - 14 + i * 6.3, z: sz + k * 2.2, y: 3.2 + y * 2.4, w: 6, h: 2.35, d: 2.1, tint: paints[Math.floor(random() * 5)], uv: 'container' });
+    /* harbor.js draws everything that is special about this map. */
   } else if (!frost) {
     for (const s of [-1, 1]) {
       const [long, off] = [half * 2 + 2, s * (half + 0.5)];
@@ -864,17 +820,23 @@ export function buildArena(map, renderer, preset) {
   }
 
   const moving = [];
-  const glows = new Glows(map.cells.length + map.pickups.length + map.warps.length + map.pads.length + lamps.length + 60, shared);
+  const glows = new Glows(map.cells.length + map.pickups.length + map.warps.length + map.pads.length + lamps.length + (harbor ? 160 : 60), shared);
   group.add(glows.points);
-  const ice = frost ? buildWinter({ map, group, shapes, put, strips, material, shared, preset, random, glows, moving }) : null;
+  const ice = frost ? buildWinter({ map, group, shapes, put, strips, material, shared, preset, random, glows, moving })
+    : harbor ? buildHarbor({ map, group, put, strips, material, shared, preset, random, glows, moving, Flock, thinAir, neon, additive, steel, lamps }) : null;
 
   const skins = {
     block: { metalness: 0, metalnessMap: null, normalScale: new THREE.Vector2(1, 1) },
-    hull: null, slab: { metalness: 0, metalnessMap: null }, rock: { metalness: 0, metalnessMap: null }, planks: { metalness: 0, metalnessMap: null },
+    asphalt: { metalness: 0, metalnessMap: null }, slab: { metalness: 0, metalnessMap: null }, rock: { metalness: 0, metalnessMap: null }, planks: { metalness: 0, metalnessMap: null },
   };
-  for (const [name, shape] of Object.entries(shapes)) {
-    const mesh = new THREE.Mesh(shape.build(), material(name === 'hull' ? 'panel' : name, skins[name] ?? {}));
-    mesh.castShadow = mesh.receiveShadow = true;
+  const looks = {};
+  for (const [key, shape] of Object.entries(shapes)) {
+    const name = key.split('@')[0];
+    const mesh = new THREE.Mesh(shape.build(), looks[name] ??= material(name === 'trim' ? 'panel' : name, skins[name] ?? {}));
+    mesh.castShadow = name !== 'trim';
+    mesh.receiveShadow = true;
+    /* Rails, frames and other thin parts are left out of shadows and reflections, where nobody would see them. */
+    if (name === 'trim') mesh.layers.set(1);
     group.add(mesh);
   }
   group.add(new THREE.Mesh(strips.build(), neon(harbor ? 1.9 : 1.5)));
@@ -1064,6 +1026,8 @@ export function buildArena(map, renderer, preset) {
         o.material.dispose();
       });
       weather.dispose();
+      ice?.dispose?.();
+      shared.hallMap?.value.dispose();
       sun.shadow.dispose?.();
       baked.light.dispose();
       baked.shade.dispose();

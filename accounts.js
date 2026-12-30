@@ -48,7 +48,7 @@ export function makeAccounts(bank, { auth = {}, extra = () => ({}) } = {}) {
 
   const brief = (w) => ({ name: w.name, player: w.player, coins: w.coins, level: levelOf(w.xp) });
   const show = (w) => ({
-    player: w.player, name: w.name ?? '', created: new Date(w.created).toISOString(), coins: w.coins, xp: w.xp, owned: w.owned, outfit: w.outfit, finish: w.finish, loadout: w.loadout,
+    player: w.player, rev: w.rev, name: w.name ?? '', created: new Date(w.created).toISOString(), coins: w.coins, xp: w.xp, owned: w.owned, outfit: w.outfit, finish: w.finish, loadout: w.loadout,
     stats: w.stats, prefs: w.prefs, notices: w.notices, now: Date.now(), ...rewardsOf(w, Date.now()), saved: bank.safe, ...extra(),
   });
   const full = async (w) => ({ ...show(w), links: (await store.identities(w.id)).map((i) => ({ id: sha(i.subject).slice(0, 16), providers: i.providers, hint: i.hint })), auth: await identity.providers() });
@@ -102,9 +102,11 @@ export function makeAccounts(bank, { auth = {}, extra = () => ({}) } = {}) {
     me: async (at) => {
       if (!at.wallet) return { none: true, auth: await identity.providers() };
       /* Old wallet codes turn into a normal session here. The code itself keeps working. */
-      if (at.legacy) return begin({ ...at, token: null }, at.wallet);
+      /* A match that has just ended may still be paying out. The answer waits for that. */
+      const wallet = await bank.settled(at.wallet.id) ? await bank.ready(await store.find(at.wallet.id)) ?? at.wallet : at.wallet;
+      if (at.legacy) return begin({ ...at, token: null }, wallet);
       at.remember(at.token);
-      return full(at.wallet);
+      return full(wallet);
     },
     guest: async (at) => {
       if (at.wallet) return at.legacy ? begin({ ...at, token: null }, at.wallet) : full(at.wallet);

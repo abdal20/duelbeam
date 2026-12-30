@@ -2,6 +2,8 @@ import {
   WEAPONS, FINISHES, MAX_HP, SHIELD_HP, WINS_NEEDED, LOADOUT_SIZE, OVER_MS, CHILL_MS, CHILL_SLOW,
   damageFor, fullAmmo, levelOf, xpFor,
 } from './rules.js';
+import { TASKS } from './rules.js';
+import { POWERS, SIGNS, powerCss } from './powers-view.js';
 import { drawArmor } from './armor.js';
 import { zoneAt } from './hitbox.js';
 import { unlockAudio, play, buzz, listen, setVolume, ambience, setRain } from './audio.js';
@@ -90,6 +92,7 @@ let roomPlan = startRoom();
 let mapWish = MAPS[store.get('map')] || store.get('map') === 'any' ? store.get('map') : 'any';
 if (!store.get('room') && MAPS[mapWish]) roomPlan = { ...roomPlan, map: mapWish };
 let gained = { coins: 0, xp: 0 };
+let tasksBefore = null;
 let soloStats = { shots: 0, hits: 0 };
 let ping = 0;
 const wallet = new Wallet(onWallet);
@@ -285,6 +288,9 @@ async function prepare(tracking = true) {
 }
 
 function goHome(message = '', bad = false) {
+  clearTimeout(partyTimer);
+  document.body.classList.remove('party');
+  const played = mode;
   mode = null;
   duel = null;
   solo?.dispose();
@@ -303,6 +309,7 @@ function goHome(message = '', bad = false) {
   note('homeNote', message, bad);
   history.replaceState(null, '', location.pathname);
   show('home');
+  if (played) wallet.refresh(true);
 }
 
 function loadTracker() {
@@ -418,6 +425,7 @@ const ROWS = { 2: 'Double tag', 3: 'Triple tag', 4: 'On fire', 5: 'Unstoppable',
 
 function newMatch() {
   gained = { coins: 0, xp: 0 };
+  tasksBefore = structuredClone(wallet.tasks ?? null);
   resetMe();
   me.charge = 0;
   streak = 0;
@@ -447,6 +455,7 @@ async function openWorld(msg) {
 function openArena() {
   world = new WorldGame(scene, {
     entered: (w) => {
+      endParty();
       banner('');
       newMatch();
       $('worldCode').hidden = w.online;
@@ -520,6 +529,27 @@ function openArena() {
       markHit(msg.zone === 'head' ? LIME : msg.absorbed === msg.damage ? '#35d9ff' : '#ffffff');
     },
     heard: (id, loud, at) => play(id, loud, at),
+    power: (what, kind, ms) => {
+      if (what === 'slowed') {
+        me.chillUntil = Math.max(me.chillUntil ?? 0, performance.now() + ms);
+        play('chill');
+        showHit('Slowed');
+      } else if (what === 'got') {
+        play('power-got');
+        buzz(30);
+        powerCard(kind, `${POWERS[kind].text}. ${touch ? 'Tap the button' : `Press ${keyName(powerKey())}`} to use it.`);
+      } else if (what === 'used') {
+        buzz(40);
+        if (POWERS[kind].ms) powerCard(kind, POWERS[kind].text);
+        else $('powerCard').hidden = true;
+      } else if (what === 'saved') {
+        banner('Second chance', `Back with ${POWERS.second.heal} health`, 1500);
+        buzz(90);
+      } else {
+        play('power-over', 0.6);
+        if (what === 'broke') showHit('Shield broke');
+      }
+    },
     over: (mine) => {
       play('over', mine ? 1 : 0.4);
       if (mine) me.overUntil = performance.now() + OVER_MS;
@@ -549,10 +579,11 @@ function openArena() {
       banner('');
       tacmap.close();
       document.body.classList.remove('quiet');
-      play(msg.by === world.you ? 'win' : 'lose');
+      if (!world.party) play(msg.by === world.you ? 'win' : 'lose');
       showResults(msg);
     },
     again: () => {
+      endParty();
       document.body.classList.remove('quiet');
       $('skip').hidden = true;
       if (document.body.dataset.screen !== 'play') show('play');
@@ -598,11 +629,68 @@ function showResults(msg) {
   $('resVote').hidden = !msg.vote;
   votePicker.show(null, votes);
   $('resNote').textContent = '';
+  const party = !!world.party;
+  const best = msg.list.find((p) => p.id === msg.by);
+  $('partyKind').textContent = won ? 'Victory' : 'Winner';
+  $('partyName').replaceWith(make('h2', { id: 'partyName', textContent: won ? 'You win!' : best ? best.name : '' }));
+  $('partyText').textContent = best ? `${best.bot ? 'Bot. ' : ''}${best.tags} tag${best.tags === 1 ? '' : 's'}, ${best.shots ? Math.round((best.hits / best.shots) * 100) : 0}% accuracy${won || !place ? '' : `. You came ${place}${['st', 'nd', 'rd'][place - 1] ?? 'th'}.`}` : '';
+  /* The buttons are there from the start. Only the numbers wait until the short show is over. */
+  clearTimeout(partyTimer);
+  document.body.classList.toggle('party', party);
+  if (party) {
+    play('victory');
+    play('cheer', won ? 0.8 : 0.4);
+  }
+  const { phase } = world;
   setTimeout(() => {
-    if (world?.phase !== 'over') return;
+    if (world?.phase !== phase) return;
     show('results');
-    renderGains();
-  }, 1500);
+    if (party) partyTimer = setTimeout(endParty, 3900);
+    else renderGains();
+  }, party ? 350 : 1500);
+}
+
+let partyTimer;
+function endParty() {
+  clearTimeout(partyTimer);
+  if (!document.body.classList.contains('party')) return;
+  document.body.classList.remove('party');
+  if (world) world.partyDone = true;
+  if (document.body.dataset.screen !== 'results') return;
+  renderGains();
+}
+
+/* Counts a number up, with a soft tick for each step. */
+function countUp(el, to, sign = '+') {
+  const from = performance.now();
+  const long = settings.calm ? 1 : Math.min(900, 250 + to * 5);
+  let shown = -1;
+  const step = () => {
+    const t = Math.min(1, (performance.now() - from) / long);
+    const value = Math.round(to * (1 - (1 - t) ** 3));
+    if (value !== shown) el.textContent = `${sign}${value}`;
+    if (Math.floor(value / 12) !== Math.floor(shown / 12) && shown >= 0 && t < 1) play('tick2', 0.5);
+    shown = value;
+    if (t < 1 && el.isConnected) requestAnimationFrame(step);
+  };
+  step();
+}
+
+/* Challenges that moved forward in this match. */
+function renderSteps() {
+  const now = wallet.tasks;
+  const rows = [];
+  for (const kind of ['daily', 'weekly']) for (const t of now?.[kind] ?? []) {
+    const had = tasksBefore?.[kind]?.find((o) => o.id === t.id)?.have;
+    if (had === undefined || t.have <= had) continue;
+    const task = TASKS[kind][t.id];
+    const bar = make('i');
+    bar.style.transform = `scaleX(${had / task.goal})`;
+    requestAnimationFrame(() => requestAnimationFrame(() => { bar.style.transform = `scaleX(${Math.min(1, t.have / task.goal)})`; }));
+    rows.push(make('li', { className: t.have >= task.goal ? 'done' : '' }, make('span', { textContent: task.text }), make('b', { textContent: t.have >= task.goal ? 'Done' : `${t.have} of ${task.goal}` }), make('div', { className: 'xp' }, bar)));
+  }
+  $('resTasks').hidden = !rows.length;
+  $('resTasks').lastElementChild.replaceChildren(...rows);
 }
 
 function numbers(root, list) {
@@ -614,12 +702,15 @@ function numbers(root, list) {
 }
 
 function renderGains() {
+  if (document.body.classList.contains('party')) return;
+  renderSteps();
   const level = levelOf(wallet.xp);
   const [from, to] = [xpFor(level), xpFor(level + 1)];
   const levelled = levelOf(wallet.xp - gained.xp) < level;
   $('resRank').textContent = level;
   $('resXp').textContent = levelled ? `Level up! +${gained.xp} XP` : `+${gained.xp} XP`;
-  $('resCoins').lastElementChild.textContent = `+${gained.coins}`;
+  if (gained.counted !== gained.coins) countUp($('resCoins').lastElementChild, gained.coins);
+  gained.counted = gained.coins;
   if (gained.total && !gained.shown) {
     gained.shown = true;
     rewards.matchPaid(gained.total, levelled ? level : 0);
@@ -767,6 +858,8 @@ function onWorld(msg) {
   if (msg.t === 'lobby') {
     waiting = null;
     world.phase = 'lobby';
+    endParty();
+    world.endParty();
     world.cinema = null;
     banner('');
     document.body.classList.remove('quiet');
@@ -1020,7 +1113,8 @@ function reload(id = scene.weapon) {
   const now = performance.now();
   if (!live() || now < (me.readyAt[id] ?? 0) || me.ammo[id] === WEAPONS[id].mag) return;
   me.ammo[id] = WEAPONS[id].mag;
-  me.readyAt[id] = now + WEAPONS[id].reload;
+  me.reloadMs = WEAPONS[id].reload * (world?.powers.has('drive') ? POWERS.drive.reload : 1);
+  me.readyAt[id] = now + me.reloadMs;
   net.send({ t: 'reload', w: id });
 }
 
@@ -1042,9 +1136,10 @@ function swapTo(slot) {
 
 function onWallet(ownedChanged) {
   const screen = document.body.dataset.screen;
-  if (ownedChanged && ['home', 'armory', 'shop', 'worlds', 'profile', 'rewards'].includes(screen)) {
+  if (screen === 'results' && !document.body.classList.contains('party')) renderSteps();
+  if (ownedChanged && ['home', 'armory', 'shop', 'worlds', 'profile', 'rewards', 'room', 'results', 'end', 'lobby'].includes(screen)) {
     armory.wearOwned();
-    if (screen !== 'armory') {
+    if (!['armory', 'results', 'end'].includes(screen)) {
       armory.close();
       if (scene.mode === 'home') wardrobe.show(armory.finish, armory.outfit, armory.loadout[0]);
     }
@@ -1057,7 +1152,7 @@ function onWallet(ownedChanged) {
 }
 
 function coinsEarned(msg) {
-  wallet.take({ coins: msg.coins, xp: msg.xp });
+  wallet.take({ coins: msg.coins, xp: msg.xp, rev: msg.rev });
   gained.coins += msg.add;
   gained.xp += msg.gained ?? 0;
   if (msg.done?.length) rewards.finished(msg.done);
@@ -1296,6 +1391,7 @@ function drawHud(now) {
     $('chips').replaceChildren(...chips.map(([sign, label]) => make('span', { innerHTML: icon(sign) }, make('b', { textContent: label }))));
   }
 
+  drawPower(now);
   $('relock').hidden = !(mode === 'duel' && duel?.phase === 'live' && vision.someoneElse);
   let hint = '';
   if (mode === 'world' && world) {
@@ -1371,7 +1467,7 @@ const foeColor = () => ['#ff5a47', '#ffa21a', '#ff4fd0'][settings.colors];
 
 const reloadPart = (now) => {
   const left = (me.readyAt[scene.weapon] ?? 0) - now;
-  return left > 0 ? Math.max(0, Math.min(0.999, 1 - left / WEAPONS[scene.weapon].reload)) : null;
+  return left > 0 ? Math.max(0, Math.min(0.999, 1 - left / (me.reloadMs ?? WEAPONS[scene.weapon].reload))) : null;
 };
 
 let lastFrame = performance.now();
@@ -1543,6 +1639,8 @@ $('resAgain').onclick = () => {
   net.send({ t: 'ready', on: true });
   play('tap');
 };
+$('partySkip').onclick = () => { play('tap'); endParty(); };
+$('party').onclick = endParty;
 $('resLobby').onclick = () => net.send({ t: 'lobby' });
 $('skip').onclick = () => world?.skipIntro();
 document.querySelectorAll('.leave').forEach((button) => {
@@ -1597,6 +1695,76 @@ press('zoom', (event) => {
 });
 ['pointerup', 'pointercancel'].forEach((type) => $('zoom').addEventListener(type, () => { if (settings.hold) setZoom(1); }));
 press('jump', () => world?.jump());
+
+/* Superpowers exist in World matches only. Nothing here runs in an AR duel or in training, and the server would ignore it. */
+const touch = matchMedia('(pointer: coarse)').matches;
+const powerKey = () => store.get('powerKey') || 'KeyE';
+const keyName = (code) => code.replace(/^Key|^Digit/, '').replace(/([a-z])([A-Z])/g, '$1 $2');
+const TAKEN = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'Space', 'KeyM', 'KeyG', 'KeyZ', 'KeyF', 'KeyR', 'KeyT', 'Digit1', 'Digit2', 'Digit3', 'Escape', 'Tab'];
+let cardUntil = 0;
+function powerCard(kind, words) {
+  const card = $('powerCard');
+  card.style.setProperty('--power', powerCss(kind));
+  card.firstElementChild.innerHTML = icon(SIGNS[kind]);
+  card.querySelector('b').textContent = POWERS[kind].name;
+  card.querySelector('span').textContent = words;
+  card.hidden = false;
+  cardUntil = performance.now() + 3600;
+}
+function usePower() {
+  if (mode !== 'world' || !world?.powers.on || !live() || world.cinema) return;
+  const { held, power, cool, at = 0 } = world.powers.mine;
+  if (!held || power || cool - (performance.now() - at) > 0) {
+    play('empty');
+    if (held && !power) showHit('Not ready yet');
+    return;
+  }
+  /* The way the player is walking, or straight ahead when standing still. */
+  let { x, y } = world.stick;
+  const { keys } = world;
+  if (keys.has('KeyW') || keys.has('ArrowUp')) y = -1;
+  if (keys.has('KeyS') || keys.has('ArrowDown')) y = 1;
+  if (keys.has('KeyA')) x = -1;
+  if (keys.has('KeyD')) x = 1;
+  const turned = Math.hypot(x, y) > 0.12 ? Math.atan2(x, -y) : 0;
+  net.send({ t: 'power', a: world.yaw - turned, y: world.yaw, p: world.pitch });
+}
+press('power', usePower);
+
+let powerSeen = '';
+let coolMost = 0;
+function drawPower(now) {
+  const can = mode === 'world' && !!world?.powers.on;
+  $('power').classList.toggle('can', can);
+  if (!can) {
+    $('powerCard').hidden = true;
+    $('powerFx').className = '';
+    return;
+  }
+  const { held, uses, power, left, cool, at = now } = world.powers.mine;
+  const gone = now - at;
+  const running = power ? Math.max(0, left - gone) : 0;
+  const waiting = running ? 0 : Math.max(0, cool - gone);
+  const shown = running ? power : held;
+  const key = `${shown}${uses}${!!running}${waiting > 0}`;
+  if (key !== powerSeen) {
+    powerSeen = key;
+    $('powerIcon').innerHTML = icon(shown ? SIGNS[shown] : 'star');
+    if (shown) $('power').style.setProperty('--power', powerCss(shown));
+    $('power').setAttribute('aria-label', shown ? POWERS[shown].name : 'No superpower yet');
+    $('power').classList.toggle('empty', !shown && !waiting);
+    $('power').classList.toggle('ready', !!held && !running && !waiting);
+    $('power').classList.toggle('running', !!running);
+    $('powerFx').className = running ? `on ${power}` : '';
+    if (running) $('powerFx').style.setProperty('--power', powerCss(power));
+  }
+  if (waiting > coolMost || !waiting) coolMost = waiting;
+  const part = running ? running / POWERS[power].ms : waiting ? 1 - waiting / coolMost : held ? 1 : 0;
+  $('powerRing').style.strokeDasharray = `${part * 100} 100`;
+  text('powerUses', running ? `${Math.ceil(running / 1000)}` : waiting ? `${Math.ceil(waiting / 1000)}` : uses > 1 ? `×${uses}` : '');
+  $('powerCard').querySelector('s').style.transform = `scaleX(${running ? part : 1})`;
+  if (now > cardUntil) $('powerCard').hidden = true;
+}
 const throwNow = () => {
   if (!world?.aiming) return;
   const path = world.toss();
@@ -1653,7 +1821,7 @@ const PAGES = {
     ['look', 'Aiming speed', 40, 200, 5, percent], ['ads', 'Speed while zoomed', 30, 150, 5, percent], ['assist', 'Aim help', 0, 100, 10, (v) => (v ? `${v}%` : 'Off')], ['hold', 'Zoom', ['Tap to switch', 'Hold']], ['motion', 'Aim by turning the phone'],
   ],
   controls: [
-    ['editor', 'Move the buttons'], ['hud', 'Size', 70, 130, 5, percent], ['solid', 'Visibility', 30, 100, 5, percent], ['lefty', 'Fire button', ['On the right', 'On the left']], ['hand', 'Weapon hand', ['Right', 'Left']], ['haptics', 'Vibration'],
+    ['editor', 'Move the buttons'], ['powerKey', 'Superpower key'], ['hud', 'Size', 70, 130, 5, percent], ['solid', 'Visibility', 30, 100, 5, percent], ['lefty', 'Fire button', ['On the right', 'On the left']], ['hand', 'Weapon hand', ['Right', 'Left']], ['haptics', 'Vibration'],
   ],
   sound: [['volume', 'Volume', 0, 100, 5, percent], ['ambience', 'Background sound', 0, 100, 5, percent]],
   access: [['colors', 'Opponent color', ['Red', 'Orange', 'Pink']], ['calm', 'Less movement in menus'], ['shake', 'Camera shake', 0, 100, 5, percent]],
@@ -1681,6 +1849,26 @@ function showSettings() {
     return button;
   };
   $('setBody').replaceChildren(...PAGES[setPage].map(([key, label, a, b, step, say]) => {
+    if (key === 'powerKey') {
+      const button = make('button', { type: 'button', textContent: keyName(powerKey()) });
+      button.onclick = () => {
+        button.textContent = 'Press a key';
+        const chosen = (event) => {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          window.removeEventListener('keydown', chosen, true);
+          if (TAKEN.includes(event.code)) {
+            button.textContent = event.code === 'Escape' ? keyName(powerKey()) : `${keyName(event.code)} is in use`;
+            return;
+          }
+          store.set('powerKey', event.code);
+          play('tap');
+          showSettings();
+        };
+        window.addEventListener('keydown', chosen, true);
+      };
+      return make('div', { className: 'set', id: 'powerKeyRow' }, make('span', { textContent: label }), button);
+    }
     if (key === 'level') {
       const { choice, level, learned } = scene.quality;
       const box = make('div', { className: 'set tall', id: 'levels' }, make('span', { textContent: label }), picks([['auto', 'Auto'], ...Object.entries(PRESETS).map(([id, p]) => [id, p.name])], choice, (v) => { scene.quality.choose(v); if (world?.map && !waiting) world.restyle(); }));
@@ -1784,6 +1972,7 @@ window.addEventListener('keydown', (event) => {
     me.held = true;
     fire();
   }
+  if (event.code === powerKey()) usePower();
   if (event.code === 'KeyR') reload();
   if (/^Digit[1-3]$/.test(event.code)) swapTo(Number(event.code.slice(-1)) - 1);
   if (event.code === 'KeyT') scene.view.inspect();

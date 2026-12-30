@@ -436,6 +436,26 @@ summary { min-height: 40px; display: flex; align-items: center; cursor: pointer;
 .scores .bot, #board .bot { opacity: .72; }
 h2.lost { color: var(--foe); }
 
+/* The short show for the winner. The buttons under it work from the first moment. */
+#party { display: none; }
+body.party #results { background: linear-gradient(180deg, #0b0e1199, #0b0e1100 34%, #0b0e1100 66%, #0b0e11d9 88%); justify-content: space-between; }
+body.party #results :is(.split, #resVote) { display: none; }
+body.party #party { display: flex; flex-direction: column; align-items: center; flex: 1; text-align: center; text-shadow: 0 2px 10px #000c; }
+#party small { font: var(--head); font-size: 24px; color: var(--bone); animation: rise .35s both; }
+#party h2 { font-size: clamp(48px, 13vw, 92px); line-height: .95; color: var(--lime); animation: slam .5s .12s both; overflow-wrap: anywhere; }
+#party p { font-size: 19px; animation: rise .4s .45s both; }
+#party button { margin-top: auto; min-width: 190px; background: #0b0e11b8; animation: rise .4s .7s both; }
+.steps { list-style: none; padding: 0; display: grid; gap: 8px; }
+.steps li { display: grid; grid-template-columns: 1fr auto; gap: 3px 10px; font-size: 16px; animation: rise .35s both; }
+.steps .xp { grid-column: 1 / -1; }
+.steps .done b { color: var(--lime); }
+@media (min-aspect-ratio: 11/10) {
+  body.party #results { background: linear-gradient(90deg, #0b0e11b8, #0b0e1100 46%), linear-gradient(0deg, #0b0e11c0, #0b0e1100 26%); }
+  body.party #party { align-items: flex-start; justify-content: center; text-align: left; max-width: 42vw; margin: 0; align-self: flex-start; }
+  #party button { margin-top: 14px; }
+}
+@media (max-height: 520px) { #party h2 { font-size: 58px; } #party small { font-size: 18px; } #party p { font-size: 17px; } }
+
 /* In the match */
 #hud { position: absolute; inset: 0; display: none; touch-action: none; font-variant-numeric: tabular-nums; text-shadow: 0 1px 3px #000b; --s: 1; }
 [data-screen=play] #hud { display: block; animation: fadein .4s; }
@@ -543,12 +563,35 @@ h2.lost { color: var(--foe); }
 #pad #swap { clip-path: var(--cut-s); display: grid; justify-items: center; align-content: center; background: linear-gradient(180deg, #39434dcc, #0b0e11cc); }
 #swap canvas { width: 82%; height: auto; }
 #swap span { font-size: 14px; line-height: 1; margin-top: -3px; }
-#motion, #jump, #bomb { display: none !important; }
+#motion, #jump, #bomb, #power { display: none !important; }
 [data-mode=world] :is(#radarOpen, #board, #stick) { display: block; }
 [data-mode=world] :is(#compass, #ping) { display: flex; }
 [data-mode=world] :is(#motion, #jump, #bomb) { display: inline-flex !important; }
 [data-mode=world] :is(#foe, #flash, #relock) { display: none; }
 [data-mode=world] #bomb.banned { display: none !important; }
+/* Superpowers. The button only exists in World matches where they are switched on. */
+[data-mode=world] #power.can { display: grid !important; place-content: center; }
+#pad #power { background: linear-gradient(180deg, #39434dcc, #0b0e11cc); --power: #7fd9ff; }
+#power > svg { position: absolute; inset: 3px; transform: rotate(-90deg); }
+#power circle { fill: none; stroke: #ffffff1f; stroke-width: 6; }
+#power #powerRing { stroke: var(--power); stroke-dasharray: 0 100; }
+#powerIcon { display: grid; place-content: center; }
+#pad #powerIcon .ic { width: 30px; height: 30px; }
+#powerUses { position: absolute; right: 13%; bottom: 10%; font: var(--head); font-size: 16px; }
+#power.empty { opacity: .5; }
+#pad #power.ready { background: var(--power); color: var(--power); animation: beckon 1s infinite alternate; }
+#pad #power.running { background: var(--power); color: #fff; }
+@keyframes beckon { to { filter: brightness(1.5); } }
+#powerCard { position: absolute; left: 50%; top: calc(var(--top) + 64px); transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 6px 16px 7px 10px; background: #0b0e11c0; border-left: 4px solid var(--power, #7fd9ff); pointer-events: none; animation: rise .25s; max-width: 74vw; }
+#powerCard[hidden] { display: none; }
+#powerCard .ic { width: 28px; height: 28px; color: var(--power); }
+#powerCard b { display: block; font: var(--head); font-size: 21px; line-height: 1.05; }
+#powerCard span { font-size: 15px; line-height: 1.15; display: block; }
+#powerCard u { display: block; height: 4px; margin-top: 4px; background: #ffffff26; }
+#powerCard s { display: block; height: 100%; background: var(--power); transform-origin: left; }
+#powerFx { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .25s; box-shadow: inset 0 0 70px 10px var(--power, #7fd9ff); }
+#powerFx.on { opacity: .75; }
+#powerFx.ghost { backdrop-filter: saturate(.45); -webkit-backdrop-filter: saturate(.45); }
 [data-mode=world] :is(#camera, #tint) { visibility: hidden; }
 body.quiet #hud { display: none; }
 #debug { position: absolute; left: 12px; top: 130px; font: 12px/1.35 ui-monospace, monospace; color: #fff; background: #000a; padding: 6px; pointer-events: none; }
@@ -630,7 +673,8 @@ body.editing .screen, body.editing #settings { display: none !important; }
   #rewardsOpen { min-height: 34px; }
   #rewardsOpen b { font-size: 18px; }
   #results .split > div:first-child > .gain { order: 1; }
-  #results .split > div:first-child > .badges { order: 2; }
+  #results .split > div:first-child > #resTasks { order: 2; }
+  #results .split > div:first-child > .badges { order: 3; }
   #resText { display: none; }
   .id-card #profileOpen, #profileOpen canvas { width: 48px; height: 48px; }
   .hero-card { grid-template-columns: 150px 1fr; }
@@ -676,6 +720,7 @@ body.editing .screen, body.editing #settings { display: none !important; }
   #unlock h2 { font-size: 50px; }
 }
 body.calm *, body.calm *::before, body.calm *::after { animation-duration: .01s !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: .01s !important; }
+body.calm #pad #power.ready { animation: none; }
 body.calm #playOpen::after { display: none; }
 @media (max-height: 520px) {
   .pick { order: -1; }
@@ -684,3 +729,4 @@ body.calm #playOpen::after { display: none; }
   .picker .hero p, .vote h3 { display: none; }
   .picker .hero b { font-size: 25px; }
 }
+@media (pointer: coarse) { #powerKeyRow { display: none; } }

@@ -22,6 +22,7 @@ try { if (!['known', 'wallet'].some((k) => localStorage.getItem('beamduel-' + k)
 <div id="hurt"></div>
 <div id="frost"></div>
 <div id="boost"></div>
+<div id="powerFx"></div>
 <div id="blind"></div>
 
 <section id="welcome" class="screen">
@@ -205,6 +206,7 @@ try { if (!['known', 'wallet'].some((k) => localStorage.getItem('beamduel-' + k)
   <div id="arrows"></div>
   <svg id="ring" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="44"/><circle id="ringOn" cx="50" cy="50" r="44" pathLength="100"/></svg>
   <button id="relock" hidden>This is my opponent</button>
+  <div id="powerCard" role="status" hidden><i></i><div><b></b><span></span><u><s></s></u></div></div>
   <p id="hint" role="status"></p>
   <pre id="debug" hidden></pre>
   <div id="pad">
@@ -217,6 +219,7 @@ try { if (!['known', 'wallet'].some((k) => localStorage.getItem('beamduel-' + k)
     <button id="over" data-icon="boost" aria-label="Boost"><b></b></button>
     <button id="shield" data-icon="shield" aria-label="Shield"></button>
     <button id="flash" data-icon="flash" aria-label="Flash"></button>
+    <button id="power" type="button" aria-label="Superpower"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="45"/><circle id="powerRing" cx="50" cy="50" r="45" pathLength="100"/></svg><i id="powerIcon"></i><b id="powerUses"></b></button>
     <button id="motion" data-icon="motion" aria-label="Aim by turning the phone"></button>
     <button id="swap" aria-label="Change weapon. Hold to inspect it."><canvas width="220" height="96"></canvas><span></span></button>
   </div>
@@ -233,8 +236,9 @@ try { if (!['known', 'wallet'].some((k) => localStorage.getItem('beamduel-' + k)
 </section>
 
 <section id="results" class="screen">
+  <div id="party" role="status" aria-live="polite"><small id="partyKind"></small><h2 id="partyName"></h2><p id="partyText"></p><button id="partySkip" type="button">Show results</button></div>
   <div class="split">
-    <div><small id="resKind"></small><h2 id="resTitle"></h2><p id="resText"></p><div id="resStats" class="nums"></div><ul id="resBadges" class="badges"></ul><div class="card gain"><span class="rank" id="resRank"></span><div><div class="line"><b id="resXp"></b><span id="resCoins" class="balance"><i class="coin"></i><b></b></span></div><div class="xp"><i id="resBar"></i></div></div><ul id="resLines" class="lines"></ul></div></div>
+    <div><small id="resKind"></small><h2 id="resTitle"></h2><p id="resText"></p><div id="resStats" class="nums"></div><ul id="resBadges" class="badges"></ul><div class="card gain"><span class="rank" id="resRank"></span><div><div class="line"><b id="resXp"></b><span id="resCoins" class="balance"><i class="coin"></i><b></b></span></div><div class="xp"><i id="resBar"></i></div></div><ul id="resLines" class="lines"></ul></div><div id="resTasks" class="card" hidden><h3>Challenges</h3><ul class="steps"></ul></div></div>
     <div><h3>Scoreboard</h3><ol id="resBoard" class="scores"></ol></div>
   </div>
   <div id="resVote" class="vote" hidden><h3>Vote for the next map</h3><div id="voteMaps"></div></div>

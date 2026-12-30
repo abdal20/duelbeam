@@ -40,9 +40,13 @@ export const soundOf = (mapId, kind) => {
     if (['crate', 'cabin', 'plankroof', 'deck', 'cap', 'planks', 'trunk', 'boat', 'bags'].includes(kind)) return 'wood';
     return ['concrete', 'vault', 'rock'].includes(kind) ? 'stone' : 'metal';
   }
+  if (mapId === 'harbor') {
+    if (['stone', 'wood', 'metal'].includes(kind)) return kind;
+    if (['crate', 'cargo', 'planks', 'pile', 'hut', 'nets'].includes(kind)) return 'wood';
+    return ['concrete', 'vault', 'base', 'curb', 'depot', 'depotroof', 'officeroof', 'ground'].includes(kind) ? 'stone' : 'metal';
+  }
   if (kind === 'crate') return 'wood';
   if (['lime', 'pink', 'orange', 'blue', 'bridge', 'tower', 'pillar'].includes(kind)) return 'metal';
-  if (mapId === 'harbor' && ['core', 'wall'].includes(kind)) return 'metal';
   return 'stone';
 };
 
@@ -470,6 +474,21 @@ export class Effects {
     }
     this.smoke.puff(b.x, b.y + b.h * 0.35, b.z, { amount: Math.round(5 * this.detail) + 2, spread: Math.max(b.w, b.d) * 0.4, burst: 1.1, rise: 0.5, size: 0.9, grow: 1.4, time: 1.1, alpha: 0.4, tint: 0xe6f2f8 });
     this.light(b.x, b.y + 1, b.z, 0x9adcff, 30, 6);
+  }
+
+  /* A wooden box bursts into boards and dust. */
+  breakCrate(b) {
+    const count = Math.round(24 * this.detail) + 10;
+    for (let i = 0; i < count; i += 1) {
+      const [x, y, z] = [b.x + (Math.random() - 0.5) * b.w, b.y + Math.random() * b.h, b.z + (Math.random() - 0.5) * b.d];
+      this.plates.add(x, y, z, (Math.random() - 0.5) * 5, 1 + Math.random() * 3.4, (Math.random() - 0.5) * 5, 0.1 + Math.random() * 0.24, 3 + Math.random() * 1.6, [0xb98a55, 0x8f6a40, 0xd6a468, 0xff7a2a][i % 4]);
+    }
+    this.smoke.puff(b.x, b.y + b.h * 0.4, b.z, { amount: Math.round(7 * this.detail) + 3, spread: b.w * 0.5, burst: 1.6, rise: 0.5, size: 0.8, grow: 1.6, time: 1.1, alpha: 0.4, tint: 0x9a8468 });
+  }
+
+  /* Water thrown up by feet, falls and waves against the quay. */
+  splash(x, y, z, power = 1) {
+    this.smoke.puff(x, y + 0.05, z, { amount: Math.round((3 + power * 9) * this.detail) + 2, spread: 0.18 + power * 0.25, burst: 0.7 + power * 1.5, rise: 0.9 + power * 1.9, size: 0.16 + power * 0.2, grow: 1.5, time: 0.42 + power * 0.3, alpha: 0.5, tint: 0xb9d6da });
   }
 
   update(dt, tall, bounced) {

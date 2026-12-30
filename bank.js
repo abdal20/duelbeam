@@ -48,11 +48,13 @@ export const MIGRATIONS = [
   alter table sessions enable row level security;
   alter table identities enable row level security;
   alter table migrations enable row level security;`,
+  /* Goes up with every change, so a phone can tell which of two answers is newer. */
+  `alter table wallets add column if not exists rev integer not null default 0;`,
 ];
 
 const FIELDS = ['owned', 'streak', 'bonus_day', 'earned', 'earned_day', 'xp', 'player', 'name', 'outfit', 'finish', 'loadout', 'paid_level', 'stats', 'tasks', 'play', 'prefs', 'notices', 'code', 'key_off'];
 const JSONB = new Set(['stats', 'tasks', 'play', 'prefs', 'notices']);
-const blank = (id) => ({ id, coins: 0, owned: [], streak: 0, bonus_day: null, earned: 0, earned_day: null, xp: 0, player: null, name: null, outfit: null, finish: null, loadout: null, paid_level: null, stats: {}, tasks: {}, play: {}, prefs: null, notices: [], code: null, key_off: false, created: new Date().toISOString(), deleted: null });
+const blank = (id) => ({ id, rev: 0, coins: 0, owned: [], streak: 0, bonus_day: null, earned: 0, earned_day: null, xp: 0, player: null, name: null, outfit: null, finish: null, loadout: null, paid_level: null, stats: {}, tasks: {}, play: {}, prefs: null, notices: [], code: null, key_off: false, created: new Date().toISOString(), deleted: null });
 
 /* edit(wallet, pay) changes everything except the coins. Coins only move through pay, which writes a line in the ledger.
    A line whose id was used before pays nothing, so no reward or purchase can ever count twice. */
@@ -119,7 +121,7 @@ class Database {
         if (line.landed) coins += line.coins;
       }
       const values = FIELDS.map((f) => (JSONB.has(f) && w[f] !== null ? JSON.stringify(w[f]) : w[f]));
-      const [after] = await ask(`update wallets set coins = coins + $2, ${FIELDS.map((f, i) => `${f} = $${i + 3}`).join(', ')} where id = $1 returning *`, [id, coins, ...values]);
+      const [after] = await ask(`update wallets set rev = rev + 1, coins = coins + $2, ${FIELDS.map((f, i) => `${f} = $${i + 3}`).join(', ')} where id = $1 returning *`, [id, coins, ...values]);
       return { wallet: after, value, lines };
     });
   }
@@ -247,6 +249,7 @@ class Notebook {
     const value = edit(w, (line) => { lines.push(line); return line; });
     if (value === false) return { wallet: structuredClone(this.live(id)), value, lines: [] };
     w.coins = this.live(id).coins;
+    w.rev = this.live(id).rev + 1;
     for (const line of lines) {
       line.landed = this.line(line, id);
       if (line.landed) w.coins += line.coins;
@@ -323,6 +326,21 @@ export class Bank {
   constructor(store) {
     this.store = store;
     this.known = new Map();
+    this.waiting = new Map();
+  }
+
+  /* Things from a match that are saved one after another. settled() waits until all of them are in. */
+  later(id, work) {
+    const job = (this.waiting.get(id) ?? Promise.resolve()).then(work);
+    const done = job.catch(() => {}).then(() => { if (this.waiting.get(id) === done) this.waiting.delete(id); });
+    this.waiting.set(id, done);
+    return job;
+  }
+
+  async settled(id) {
+    const busy = this.waiting.has(id);
+    while (this.waiting.has(id)) await this.waiting.get(id);
+    return busy;
   }
 
   get safe() {

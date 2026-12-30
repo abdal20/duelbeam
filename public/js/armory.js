@@ -69,6 +69,7 @@ export class Armory {
   }
 
   close() {
+    this.answer?.(false);
     const { scene } = this;
     Object.assign(scene, { wantClose: 1, spin: 0 });
     scene.setFinish(this.finish);
@@ -158,7 +159,7 @@ export class Armory {
         const button = make('button', { type: 'button' }, make('canvas', { width: tab === 'weapons' ? 208 : 128, height: tab === 'weapons' ? 104 : 104 }), make('span'));
         button.dataset.id = id;
         button.onclick = () => {
-          viewed[this.pick.kind] = id;
+          this.viewed[this.pick.kind] = id;
           this.look();
         };
         return button;
@@ -255,7 +256,15 @@ export class Armory {
   async main() {
     const pick = this.pick;
     if (!pick.price) return this.equip();
-    if (pick.price > this.wallet.coins) return this.openShop();
+    if (pick.price > this.wallet.coins) {
+      /* Maybe coins came in since the last look. */
+      $('equip').disabled = true;
+      await this.wallet.refresh();
+      if (document.body.dataset.screen !== 'armory') return undefined;
+      this.render();
+      if (pick.price > this.wallet.coins) return this.openShop();
+      return undefined;
+    }
     if (!(await this.ask(pick))) return undefined;
     $('equip').disabled = true;
     try {
@@ -286,12 +295,13 @@ export class Armory {
     box.hidden = false;
     $('confirmYes').focus();
     return new Promise((done) => {
-      const end = (yes) => () => {
+      this.answer = (yes) => {
+        this.answer = null;
         box.hidden = true;
         done(yes);
       };
-      $('confirmYes').onclick = end(true);
-      $('confirmNo').onclick = end(false);
+      $('confirmYes').onclick = () => this.answer?.(true);
+      $('confirmNo').onclick = () => this.answer?.(false);
     });
   }
 

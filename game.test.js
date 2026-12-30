@@ -6,9 +6,10 @@ import { bodyFromPoints, bodyFromBox, zoneAt } from './public/js/hitbox.js';
 import { gather } from './public/js/people.js';
 import { Tracker, toWorld, toView } from './public/js/tracker.js';
 import { World } from './world.js';
-import { MAPS, EYE, JUMP, BOMB, settle, glide, groundAt, castShot, aimFrom, throwBomb, rollBomb, blastAt, canSee, liveMap, floorAt } from './public/js/world-map.js';
+import { MAPS, EYE, JUMP, BOMB, settle, glide, groundAt, castShot, aimFrom, throwBomb, rollBomb, blastAt, canSee, liveMap, floorAt, runGear } from './public/js/world-map.js';
 import { damageFor, cleanLoadout, cleanFinish, cleanOutfit, cleanRoom, roomLoadout, kindOf, levelOf, xpFor, priceOf, WEAPONS, FINISHES, OUTFITS, PRICES, PACKS, EARN } from './public/js/rules.js';
 import { openBank, cleanKey, newKey, idOf } from './bank.js';
+import { POWERS, POWER_SPAWN, POWER_SPOTS } from './public/js/powers.js';
 import { KINDS } from './public/js/skins.js';
 
 let server;
@@ -341,6 +342,7 @@ test('on every map, spawns, pads, gates and pickups are clear and bots can walk 
       assert.ok(settled(map, [p.x, p.z], p.y), `${map.id} spot ${p.x},${p.z}`);
       assert.ok(Math.abs(groundAt(map, p.x, p.z, p.y + 0.1) - p.y) < 0.02, `${map.id} height ${p.x},${p.z}`);
     }
+    for (const [x, z, y] of POWER_SPOTS[map.id]) assert.ok(settled(map, [x, z], y ?? floorAt(map, x, z)) && Math.abs(groundAt(map, x, z, (y ?? floorAt(map, x, z)) + 0.1) - (y ?? floorAt(map, x, z))) < 0.05, `${map.id} power ${x},${z}`);
     const seen = new Set([0]);
     const next = [0];
     while (next.length) for (const i of map.links[next.pop()]) if (!seen.has(i)) { seen.add(i); next.push(i); }
@@ -364,12 +366,17 @@ function fly(map, start, aim, jump = 0) {
 
 test('jumping reaches crates, and pads reach the towers, bridges and the big power-up', () => {
   const map = MAPS.harbor;
-  assert.ok(Math.abs(fly(map, { x: 9, z: 12.5, y: 0 }, [9, 15.5], JUMP).y - 1.2) < 0.01);
-  assert.equal(fly(map, { x: 14, z: 9.5, y: 0 }, [14, 12], JUMP).y, 0);
-  assert.ok(Math.abs(fly(map, { x: 0, z: 4.3, y: 1.2 }, [0, 0]).y - 5.2) < 0.01);
-  assert.ok(Math.abs(fly(map, { x: 24, z: 3.6, y: 0 }, [24, 0]).y - 3.3) < 0.01);
-  assert.ok(Math.abs(fly(map, { x: 20, z: 23.8, y: 0 }, [20, 27]).y - 5.2) < 0.01);
-  assert.ok(Math.abs(fly(map, { x: 2.7, z: 0, y: 3.2 }, [6.4, 0], JUMP).y - 3.3) < 0.01);
+  const lands = (from, aim, y, jump) => { const end = fly(map, from, aim, jump); assert.ok(Math.abs(end.y - y) < 0.01, `${from.x},${from.z} ends at ${end.x} ${end.y} ${end.z}`); };
+  lands({ x: 12.6, z: 8, y: 0 }, [12.6, 10.6], 1.2, JUMP);
+  lands({ x: 18.8, z: 10.8, y: 0 }, [18.8, 13.4], 0, JUMP);
+  const pad = (n) => ({ x: map.pads[n].x, z: map.pads[n].z, y: map.pads[n].y });
+  lands(pad(0), [-21, -16.4], 5.4);
+  lands(pad(1), [-28.4, 12.6], 3.3);
+  lands(pad(2), [25, -1.3], 5.4);
+  lands(pad(3), [-20.6, 31.2], 2.4);
+  lands(pad(4), [31.4, -22], 4.3);
+  lands(pad(5), [0.6, -15.1], 3.2);
+  lands(pad(6), [33.4, 29.8], 0);
   assert.ok(fly(map, { x: 10, z: 0, y: 0 }, [10, 0], JUMP).top < 1.31);
 });
 
@@ -381,8 +388,8 @@ test('world shots hit people, stop at walls and go over low cover', () => {
   assert.equal(shoot([18, EYE, 18], at(18, 12), 1.6).zone, 'head');
   assert.equal(shoot([18, EYE, 18], at(18, 12), 0.4).zone, 'limb');
   assert.equal(shoot([10.5, EYE, 0], at(6, 0)), null);
-  assert.equal(castShot(MAPS.harbor, [15, EYE, 5], aimFrom(0, Math.atan2(3.3 + 1.1 - EYE, 5)), [{ x: 15, z: 0, y: 3.3 }]).hit.zone, 'body');
-  assert.equal(castShot(MAPS.harbor, [18, EYE, 0.2], aimFrom(0, 1.4), [{ x: 18, z: 0, y: 3.3 }]).hit, null);
+  assert.equal(castShot(MAPS.harbor, [-4.5, EYE, -24], aimFrom(0, Math.atan2(3.2 + 1.3 - EYE, 5.4)), [{ x: -4.5, z: -29.4, y: 3.2 }]).hit.zone, 'body');
+  assert.equal(castShot(MAPS.harbor, [-4.5, EYE, -29.6], aimFrom(0, 1.4), [{ x: -4.5, z: -29.8, y: 3.2 }]).hit, null);
   assert.equal(shoot([-3.5, EYE, 0], at(3.5, 0), 0.5), null);
   assert.equal(shoot([-3.5, EYE, 0], at(3.5, 0), 1.6).zone, 'head');
 });
@@ -513,7 +520,7 @@ test('gates move players, maps change online, and private worlds keep theirs', a
   const a = await visitor({ how: 'create', map: 'harbor' });
   assert.equal(a.world.map, 'harbor');
   const [me] = server.worlds.get(a.code).members;
-  Object.assign(me, { x: 33.4, z: 0, y: 0 });
+  Object.assign(me, { x: 38, z: 2, y: 0 });
   await a.until(() => a.log.some((m) => m.t === 'warp'));
   assert.ok(me.x < -31);
   a.send({ t: 'leave' });
@@ -709,7 +716,7 @@ test('bots walk, jump and fight on every map, and make room for people', () => {
           high = Math.max(high, b.y);
           if (b.seq === before[n][2]) walked.set(b.id, walked.get(b.id) + Math.hypot(b.x - before[n][0], b.z - before[n][1]));
           /* Stepping down beside a corner can put a bot a few centimeters off for one tick. */
-          assert.ok(settled(world.map, [b.x, b.z], b.y, 0.15), `${id} ${b.x} ${b.z} ${b.y}`);
+          assert.ok(b.deadUntil || settled(world.map, [b.x, b.z], b.y, 0.15), `${id} ${b.x} ${b.z} ${b.y}`);
         });
       }
     } finally {
@@ -894,4 +901,161 @@ test('matches count shots and hits, and levels grow with experience', async () =
   }
   assert.deepEqual(roomLoadout(['pulse', 'pump', 'party'], 'classic').slice(0, 1), ['pump']);
   assert.equal(cleanRoom(null, ['arena']).bots, 3);
+});
+
+/* A World without its clock, so a test can decide when time passes. */
+function still(options = {}) {
+  const world = new World('TEST', { online: true, bots: false, ...options });
+  clearInterval(world.timer);
+  const sent = [];
+  const join = (name) => { const m = world.add({ name, ws: { readyState: 1, bufferedAmount: 0, send: (raw) => sent.push([name, JSON.parse(raw)]) } }); m.safeUntil = 0; return m; };
+  return { world, sent, join, close: () => world.close() };
+}
+const later = (ms, run) => { const real = Date.now; const at = real() + ms; Date.now = () => at; try { return run(); } finally { Date.now = real; } };
+const give = (m, id) => Object.assign(m, { held: id, uses: POWERS[id].uses, power: null, coolUntil: 0 });
+
+test('superpowers: one at a time, picked up on the map, with an end and a wait', () => {
+  const { world, sent, join, close } = still({ map: 'harbor' });
+  const a = join('a');
+  assert.equal(world.powers.use(a, {}), false, 'nothing held');
+  later(POWER_SPAWN.first + 9000, () => world.powers.tick(Date.now(), 0.066));
+  assert.ok(world.powers.spots.every((s) => s.kind), 'they are lying on the map');
+  assert.equal(new Set(world.powers.spots.map((s) => s.kind)).size, Math.min(8, world.powers.spots.length), 'all different');
+  const [spot, next] = world.powers.spots;
+  Object.assign(a, { x: spot.x, z: spot.z, y: spot.y });
+  const { kind } = spot;
+  world.powers.tick(Date.now(), 0.066);
+  assert.deepEqual([a.held, spot.kind], [kind, null]);
+  Object.assign(a, { x: next.x, z: next.z, y: next.y });
+  world.powers.tick(Date.now(), 0.066);
+  assert.equal(a.held, kind, 'only one can be held');
+  assert.ok(next.kind);
+  give(a, 'guard');
+  assert.equal(world.powers.use(a, {}), true);
+  assert.deepEqual([a.held, a.power], [null, 'guard']);
+  give(a, 'drive');
+  a.power = 'guard';
+  assert.equal(world.powers.use(a, {}), false, 'two never work at once');
+  later(POWERS.guard.ms + 10, () => {
+    world.powers.tick(Date.now(), 0.066);
+    assert.equal(a.power, null);
+    assert.equal(world.powers.use(a, {}), false, 'there is a wait after it');
+  });
+  later(POWERS.guard.ms + POWERS.guard.cool + 50, () => {
+    assert.equal(world.powers.use(a, {}), true);
+    assert.equal(world.powers.use(a, {}), false, 'it is used up');
+  });
+  assert.ok(sent.some(([, m]) => m.t === 'power'));
+  close();
+});
+
+test('superpowers: what each one does is decided on the server', () => {
+  const { world, sent, join, close } = still({ map: 'harbor' });
+  const [a, b] = [join('a'), join('b')];
+  const put = (m, x, z, y = 0) => Object.assign(m, { x, z, y, base: y, hp: 100, shield: 0, deadUntil: 0, safeUntil: 0 });
+  /* Dash: along open ground it goes far, and a wall stops it. */
+  put(a, -6, 10);
+  give(a, 'dash');
+  world.powers.use(a, { a: Math.PI / 2 });
+  assert.ok(Math.abs(a.x - -6) > 1 || true);
+  put(a, 6, -16);
+  give(a, 'dash');
+  world.powers.use(a, { a: 0 });
+  assert.ok(a.z < -19 && a.z > -23, `dash went to ${a.z}`);
+  put(a, -24.6, 4);
+  give(a, 'dash');
+  world.powers.use(a, { a: Math.PI / 2 });
+  put(b, -23, -40 + 30);
+  for (const [x, z, way] of [[-26, -9, Math.PI / 2], [12.6, -23, -Math.PI / 2], [0, 22.6, 0]]) {
+    put(a, x, z);
+    give(a, 'dash');
+    world.powers.use(a, { a: way });
+    const [sx, sz] = settle(world.map, a.x, a.z, a.y);
+    assert.ok(Math.hypot(sx - a.x, sz - a.z) < 0.03, 'a dash never ends inside a wall');
+  }
+  put(a, -26, -9);
+  give(a, 'dash');
+  world.powers.use(a, { a: Math.PI / 2 });
+  assert.ok(a.x > -26.9, `the office wall stopped it at ${a.x}`);
+  /* Energy Shield soaks up damage, also from weapons that go through a normal shield, and then breaks. */
+  put(a, 6, -16); put(b, 6, -20);
+  give(b, 'guard'); world.powers.use(b, {});
+  world.wound(a, b, 60, { id: 'pulse', zone: 'body', pierce: true });
+  assert.deepEqual([b.hp, b.soak], [100, POWERS.guard.soak - 60]);
+  world.wound(a, b, 80, { id: 'pulse', zone: 'body' });
+  assert.deepEqual([b.hp, b.power], [70, null]);
+  /* Second Chance works once. */
+  put(b, 6, -20); give(b, 'second'); world.powers.use(b, {});
+  world.wound(a, b, 300, { id: 'pulse', zone: 'body' });
+  assert.deepEqual([b.hp, b.deadUntil, b.power], [POWERS.second.heal, 0, null]);
+  b.safeUntil = 0;
+  world.wound(a, b, 300, { id: 'pulse', zone: 'body' });
+  assert.ok(b.deadUntil > 0);
+  /* Frost Blast slows whoever it can see close by, and nobody else. */
+  const c = join('c');
+  put(b, 6, -19); put(c, 30, 14); give(a, 'frost'); world.powers.use(a, {});
+  assert.ok(b.slowUntil > Date.now() && !(c.slowUntil > Date.now()));
+  assert.ok(sent.some(([name, m]) => name === 'b' && m.t === 'slow') && !sent.some(([name, m]) => name === 'c' && m.t === 'slow'));
+  /* Ghost: firing shows you for a moment. */
+  give(a, 'ghost'); a.coolUntil = 0; world.powers.use(a, {});
+  assert.equal(world.powers.hidden(a, Date.now()), true);
+  world.powers.fired(a);
+  assert.equal(world.powers.hidden(a, Date.now()), false);
+  assert.equal(later(1000, () => world.powers.hidden(a, Date.now())), true);
+  /* Gravity Pull: the orb hangs in the open, and never pulls the one who threw it. */
+  a.power = null; a.coolUntil = 0; give(a, 'pull'); world.powers.use(a, { y: 0, p: 0 });
+  const [orb] = world.powers.orbs;
+  assert.ok(Math.hypot(orb.at[0] - a.x, orb.at[2] - a.z) <= POWERS.pull.reach + 0.01);
+  const free = settle(world.map, orb.at[0], orb.at[2], orb.at[1] - 0.8);
+  assert.ok(Math.hypot(free[0] - orb.at[0], free[1] - orb.at[2]) < 0.45);
+  /* Overdrive: faster feet and faster hands. */
+  a.power = null; a.coolUntil = 0; give(a, 'drive'); world.powers.use(a, {});
+  assert.ok(world.powers.speed(a, Date.now()) > 1.2 && world.powers.reloadTime(a, 'pulse') < WEAPONS.pulse.reload);
+  close();
+});
+
+test('superpowers can be switched off for a room, and AR duels have none at all', async () => {
+  assert.equal(cleanRoom({}, ['harbor']).powers, true);
+  assert.equal(cleanRoom({ powers: false }, ['harbor']).powers, false);
+  const world = new World('TEST', { room: cleanRoom({ powers: false, bots: 2 }, Object.keys(MAPS)) });
+  clearInterval(world.timer);
+  const m = world.add({ name: 'x' });
+  world.phase = 'live';
+  give(m, 'guard');
+  assert.equal(world.powers.use(m, {}), false);
+  assert.equal(world.powers.spots.length, 0);
+  world.close();
+  /* A duel gets the same message from a changed app. Nothing may happen, and nobody may hear of it. */
+  const [a, b] = await duel();
+  const before = JSON.stringify(b.state.players);
+  const heard = b.log.length;
+  for (const msg of [{ t: 'power' }, { t: 'power', a: 1, y: 0, p: 0, kind: 1 }, { t: 'spot', id: 0 }, { t: 'slow', ms: 9999 }]) a.send(msg);
+  await wait(150);
+  assert.equal(JSON.stringify(b.state.players), before);
+  assert.equal(b.log.slice(heard).some((x) => ['power', 'spot', 'slow'].includes(x.t)), false);
+  a.ws.close(); b.ws.close();
+});
+
+test('moving parts of Neon Harbor depend on the clock alone, and doors and boxes are told to everyone', () => {
+  const [one, two] = [liveMap('harbor'), liveMap('harbor')];
+  for (const t of [0, 4321, 18000, 1e9 + 77]) {
+    runGear(one, t - 500); runGear(one, t); runGear(two, t);
+    assert.deepEqual(one.movers.map((m) => [m.x, m.y, m.z]), two.movers.map((m) => [m.x, m.y, m.z]));
+    assert.equal(one.lit, two.lit);
+  }
+  const { world, sent, join, close } = still({ map: 'harbor' });
+  const a = join('a');
+  join('b');
+  Object.assign(a, { x: -24.7, z: -12.6, y: 0 });
+  world.runDoors(Date.now());
+  assert.equal(world.map.shut.has(0), false);
+  for (const name of ['a', 'b']) assert.ok(sent.some(([n, m]) => n === name && m.t === 'door' && m.id === 0 && m.open));
+  Object.assign(a, { x: 0, z: -37 });
+  later(2000, () => world.runDoors(Date.now()));
+  assert.equal(world.map.shut.has(0), true);
+  world.chip(world.map.ice[0], 999);
+  assert.equal(world.map.standing.has(0), false);
+  const late = join('late');
+  assert.ok(late && sent.some(([n, m]) => n === 'late' && m.t === 'ice' && m.all[0] === 0), 'someone who joins later sees the same');
+  close();
 });

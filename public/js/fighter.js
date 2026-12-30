@@ -167,7 +167,7 @@ export function armorUniforms(look) {
   setSkin(uniforms, look, 0.55);
   return Object.assign(uniforms, {
     shellColor: { value: new THREE.Color(look.shell) }, trimColor: { value: new THREE.Color(look.trim) }, lightColor: { value: new THREE.Color(0x7fd4ff) },
-    flash: { value: 0 }, rise: { value: 1 }, mood: { value: 0 }, blink: { value: 1 }, clock: { value: 0 }, shake: { value: 0 },
+    flash: { value: 0 }, rise: { value: 1 }, mood: { value: 0 }, blink: { value: 1 }, clock: { value: 0 }, shake: { value: 0 }, ghost: { value: 0 },
   });
 }
 
@@ -178,7 +178,7 @@ export function armorMaterial(uniforms) {
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute float part;\nattribute vec3 tone;\nvarying vec3 vTone;\nvarying vec3 vSkinP;\nvarying vec3 vSkinN;\nvarying float vEdge;\nvarying float vPart;\nvarying vec3 vRaw;\nvarying float vHigh;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvPart = part;\nvTone = tone;\nvSkinP = position;\nvSkinN = normal;\nvEdge = 0.0;\nvRaw = position;').replace('#include <project_vertex>', '#include <project_vertex>\nvHigh = transformed.y;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
-        uniform vec3 shellColor; uniform vec3 trimColor; uniform vec3 lightColor; uniform float flash; uniform float rise;
+        uniform vec3 shellColor; uniform vec3 trimColor; uniform vec3 lightColor; uniform float flash; uniform float rise; uniform float ghost;
         varying vec3 vTone; varying float vPart; varying vec3 vRaw;
         ${SKIN} varying float vHigh;
         float speck(vec3 p) { return fract(sin(dot(floor(p), vec3(12.99, 78.23, 37.72))) * 43758.55); }`)
@@ -186,6 +186,7 @@ export function armorMaterial(uniforms) {
         int kind = int(vPart + 0.5);
         float edgeOn = rise * 2.1 - vHigh + speck(vRaw * 60.0) * 0.16;
         if (rise < 1.0 && edgeOn < 0.0) discard;
+        if (ghost > 0.01) { vec2 g = floor(gl_FragCoord.xy); float d = fract(52.9829189 * fract(dot(g, vec2(0.06711056, 0.00583715)))); float edge = pow(1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition))), 2.0); if (d < ghost - edge * 0.55) discard; }
         float wear = speck(vRaw * 34.0) * 0.5 + speck(vRaw * 90.0 + 3.0) * 0.5;
         skinGlow = vec3(0.0); skinHigh = 0.0;
         if (kind == 0) readSkin(saturate(dot(normalize(vNormal), normalize(vViewPosition))));
@@ -200,6 +201,7 @@ export function armorMaterial(uniforms) {
         float rim = pow(1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition))), 2.5) * (kind == 8 ? 0.35 : 1.0);
         totalEmissiveRadiance += (shellColor * 0.5 + 0.35) * rim * 0.55 + (kind == 0 ? shellColor * 0.07 : vec3(0.0));
         totalEmissiveRadiance += vec3(1.0, 0.75, 0.6) * flash * (0.12 + rim * 1.6);
+        if (ghost > 0.01) totalEmissiveRadiance += vec3(0.5, 0.4, 1.0) * (0.15 + rim) * ghost;
         if (rise < 1.0) totalEmissiveRadiance += lightColor * smoothstep(0.24, 0.0, edgeOn) * 5.0;`);
   };
   material.customProgramCacheKey = () => 'fighter';
@@ -429,7 +431,9 @@ export function poseFighter(model, map, { x, y, z, yaw, pitch }, time, dt, id, e
   const turnTime = 6.5 + (id % 4);
   const turnNo = Math.floor(model.idle / turnTime);
   const into = turnNo > 0 ? (model.idle % turnTime) / 2.4 : 1;
-  const act = into < 1 ? habits[(turnNo + id) % habits.length] : '';
+  /* party: a victory move. It says where the body, the free hand, the weapon and the feet go. */
+  const { party } = model;
+  const act = party ? '' : into < 1 ? habits[(turnNo + id) % habits.length] : '';
   const act1 = act ? Math.sin(into * Math.PI) : 0;
   const act3 = act ? Math.sin(into * Math.PI * 6) * act1 : 0;
   const wave = model.phase * Math.PI * 4;
@@ -438,8 +442,15 @@ export function poseFighter(model, map, { x, y, z, yaw, pitch }, time, dt, id, e
   const crouch = 0.035 + moving * 0.03 + model.land * 0.24 + model.air * 0.02;
   const hips = V[0].set(0, 0.95 - crouch + bob + breath + (act === 'hop' ? Math.abs(act3) * 0.09 - act1 * 0.06 : 0), model.lean * -0.12);
   euler.set(-model.lean * 0.5, model.twist * 0.8, model.side * 0.6 + Math.sin(wave / 2) * 0.03 * moving);
+  if (party) {
+    hips.x += party.hip[0];
+    hips.y += party.hip[1];
+    hips.z += party.hip[2];
+    euler.set(party.turn[0], party.turn[1], party.turn[2], 'YXZ');
+  }
   bones.hips.position.copy(hips);
   bones.hips.quaternion.setFromEuler(euler);
+  euler.order = 'XYZ';
 
   for (let i = 0; i < 2; i += 1) {
     const sign = i ? 1 : -1;
@@ -466,7 +477,11 @@ export function poseFighter(model, map, { x, y, z, yaw, pitch }, time, dt, id, e
     model.lift[i] += (step - model.lift[i]) * ease(18, dt);
     target.y = ANKLE + model.lift[i] + lift;
     const rising = speedY > 0 ? 1 : 0.55;
-    target.lerp(V[2].set(sign * 0.13, i ? 0.42 * rising : 0.24, i ? -0.2 : 0.2), model.air);
+    if (party) {
+      const f = party.feet?.[i] ?? [sign * 0.16, 0, i ? 0.05 : -0.05];
+      target.set(f[0], ANKLE + f[1], f[2]);
+      if (party.turn[1]) target.applyAxisAngle(yAxis.set(0, 1, 0), party.turn[1] * (party.free || (party.up ?? 0) > 0.2 ? 1 : 0.35));
+    } else target.lerp(V[2].set(sign * 0.13, i ? 0.42 * rising : 0.24, i ? -0.2 : 0.2), model.air);
     if (jumped) foot.copy(target);
     else foot.lerp(target, drive > 0.15 || flying ? ease(42, dt) : ease(12, dt));
     const hip = V[3].set(sign * rig.hip, -0.05, 0).applyQuaternion(bones.hips.quaternion).add(hips);
@@ -486,8 +501,11 @@ export function poseFighter(model, map, { x, y, z, yaw, pitch }, time, dt, id, e
   bones.chest.position.copy(chest);
   bones.chest.quaternion.setFromEuler(euler.set(pitch * 0.4 - model.lean + model.kick * 0.09 - model.land * 0.25, -0.16 + model.twist * 0.18, model.side, 'YXZ'));
   euler.order = 'XYZ';
+  if (party) bones.chest.quaternion.copy(bones.hips.quaternion).multiply(basisTurn.setFromEuler(euler.set(party.chest[0], party.chest[1], party.chest[2])));
   bones.head.position.set(0, rig.neck, -0.005).applyQuaternion(bones.chest.quaternion).add(chest);
   bones.head.quaternion.setFromEuler(euler.set(pitch * 0.85 - model.lean * 0.3 + (model.reload ? 0.28 : 0) * -1 + (act === 'check' ? -act1 * 0.35 : 0) + (act === 'chew' ? act3 * 0.07 : act === 'lick' ? act3 * 0.13 - act1 * 0.16 : act === 'roar' ? act1 * 0.34 + act3 * 0.05 : act === 'shades' ? act1 * -0.2 : act === 'snow' ? act1 * 0.5 : act === 'erupt' ? act1 * 0.42 + act3 * 0.07 : act === 'sly' ? act1 * -0.12 : 0), act === 'glitch' || act === 'roar' ? act3 * 0.22 : act === 'snow' ? act3 * 0.16 : act === 'shades' ? Math.sin(into * Math.PI * 2) * 0.22 * act1 : act === 'sly' ? act1 * -0.42 : act === 'lick' ? act1 * 0.24 : act === 'flex' ? act1 * 0.55 : act === 'look' ? Math.sin(into * Math.PI * 2) * 0.85 : 0, model.side * 0.3 + (act === 'shrug' ? act3 * 0.16 : 0) + (act === 'chew' ? act1 * 0.14 : act === 'heart' || act === 'lick' ? act1 * 0.22 : act === 'glitch' ? act1 * 0.12 : act === 'sly' ? act1 * 0.2 + act3 * 0.04 : 0)));
+
+  if (party) bones.head.quaternion.copy(bones.chest.quaternion).multiply(basisTurn.setFromEuler(euler.set(party.head[0], party.head[1], party.head[2])));
 
   let pull = 0;
   let sway = 0;
@@ -520,6 +538,12 @@ export function poseFighter(model, map, { x, y, z, yaw, pitch }, time, dt, id, e
   euler.order = 'XYZ';
   const pivot = V[8].set(0.02, 0.27, 0).applyQuaternion(bones.chest.quaternion).add(chest);
   const gun = bones.gun.position.set(stance.x * (1 - cr * 0.5), stance.y + Math.sin(wave) * (0.008 + cr * 0.014) * moving - (stance.run[3] + (model.rest ? 0.09 : 0)) * cr + busy * 0.02 - swap * 0.16, stance.z * (1 - cr * 0.18) + busy * 0.05 + model.kick * 0.06).applyQuaternion(basisTurn.setFromAxisAngle(sideways, pitch * (1 - cr))).add(pivot);
+  if (party) {
+    const g = party.gun;
+    gun.set(g[0], g[1], g[2]).applyQuaternion(bones.chest.quaternion).add(pivot);
+    tilt.copy(bones.chest.quaternion).multiply(basisTurn.setFromEuler(euler.set(g[3], g[4], g[5], 'YXZ')));
+    euler.order = 'XYZ';
+  }
   bones.gun.quaternion.copy(tilt);
   model.carry.quaternion.copy(tilt);
   model.carry.position.copy(V[2].set(0, 0, 0.1).applyQuaternion(tilt).add(gun));
@@ -542,19 +566,23 @@ export function poseFighter(model, map, { x, y, z, yaw, pitch }, time, dt, id, e
     if (!i && act === 'snow') hand.lerp(V[2].set(-0.36, 0.42 + act3 * 0.03, -0.32).add(hips), Math.min(1, act1 * 1.6));
     if (!i && act === 'erupt') hand.lerp(V[2].set(-0.5, 0.5 + act3 * 0.03, -0.12).add(hips), Math.min(1, act1 * 1.7));
     if (!i && act === 'sly') hand.lerp(V[2].set(-0.15, 0.56 + act3 * 0.02, -0.25).add(hips), Math.min(1, act1 * 1.7));
+    if (!i && party) hand.copy(V[2].set(...party.hand).applyQuaternion(relaxed.copy(bones.hips.quaternion)).add(hips));
     const pole = V[11].set(sign * 0.75, -1, 0.35);
+    if (party) pole.set(sign, -0.5, 0.3).applyQuaternion(bones.chest.quaternion);
     if (model.hero) {
       /* The grip point is where the closed fingers meet. The wrist sits behind it. */
       const two = !i && SMALL.includes(model.style) && !model.reload;
-      const free = i ? 0 : ['wave', 'lick', 'roar', 'shades', 'erupt', 'sly'].includes(act) ? Math.min(1, act1 * 1.8) : act === 'shrug' || act === 'flex' || act === 'heart' || act === 'snow' ? Math.min(1, act1 * 1.6) : model.reload && r < 0.62 ? busy : 0;
+      const free = i ? 0 : party ? 1 : ['wave', 'lick', 'roar', 'shades', 'erupt', 'sly'].includes(act) ? Math.min(1, act1 * 1.8) : act === 'shrug' || act === 'flex' || act === 'heart' || act === 'snow' ? Math.min(1, act1 * 1.6) : model.reload && r < 0.62 ? busy : 0;
       palm.copy(tilt).multiply(i ? GRIP.R : two ? GRIP.both : GRIP.L);
       if (!i && act === 'flex') { hand.lerp(V[2].set(-0.5, 0.66, -0.02 + act3 * 0.02).add(hips), Math.min(1, act1 * 1.6)); pole.set(-1, -0.25 - (1 - act1) * 0.75, 0.1); }
       if (!i && act === 'heart') hand.lerp(V[2].set(-0.1, 0.36, -0.3).add(hips), Math.min(1, act1 * 1.6));
       if (free > 0) {
         euler.set(['wave', 'lick', 'roar', 'shades', 'sly'].includes(act) ? Math.PI : act === 'erupt' ? 2.8 : act === 'flex' ? 2.7 : act === 'shrug' || act === 'snow' ? 1.5 : 0.9, act === 'wave' || act === 'roar' ? -1.4 : act === 'lick' || act === 'sly' ? 1.2 : act === 'shades' ? 0.9 : act === 'shrug' ? -0.9 : act === 'snow' ? -1.5 : 0, act === 'wave' ? act3 * 0.35 : 0, 'YXZ');
+        if (party) euler.set(...(party.palm ?? (party.hand[1] > 0.35 ? [Math.PI, -1.2, 0] : [1.2, 0, 0])), 'YXZ');
         relaxed.setFromEuler(euler);
         euler.order = 'XYZ';
         palm.slerp(relaxed, free);
+        if (party) palm.copy(relaxed.premultiply(bones.chest.quaternion));
       }
       const size = rig.knuckle * 10;
       if (free < 1) hand.add(V[2].set(...(i ? [-0.016, 0, 0.022] : two ? [0.012, -0.01, 0.02] : [0.0, 0.05, -0.02])).multiplyScalar(1 - free).applyQuaternion(tilt));
@@ -574,7 +602,7 @@ export function poseFighter(model, map, { x, y, z, yaw, pitch }, time, dt, id, e
     }
   }
 
-  if (model.hero) animateHero(model, { time, dt, id, speed, act, act1, act3, pull, sway });
+  if (model.hero) animateHero(model, { time, dt, id, speed, act: party?.face ?? act, act1: party ? 0.8 : act1, act3, pull, sway });
 
   model.shadow.position.y = floor - y + 0.02;
   model.shadow.scale.setScalar(1 + Math.min(1, high * 0.2));

@@ -1,11 +1,14 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { ICE_HP, ICE_BACK } from './public/js/frost-map.js';
+import { Powers } from './powers.js';
+import { POWERS } from './public/js/powers.js';
+import { CARGO_HP } from './public/js/harbor-map.js';
 import {
   WEAPONS, FINISHES, MAX_HP, SHIELD_HP, OVER_MS, CHILL_MS, CHILL_SLOW, damageFor, fullAmmo, cleanLoadout, cleanFinish, cleanOutfit, OUTFITS, XP, cleanRoom, roomLoadout, kindOf,
 } from './public/js/rules.js';
 import {
   MAPS, EYE, SPEED, LANE_BOOST, JUMP, WORLD_GOAL, WORLD_SIZE, cleanMap, settle, glide, groundAt, padAt, laneAt, castShot, canSee, aimFrom, openPath,
-  BOMB, CELL, throwBomb, rollBomb, cellHit, blastAt, floorAt, liveMap, refreshIce, iceHit,
+  BOMB, CELL, throwBomb, rollBomb, cellHit, blastAt, floorAt, liveMap, refreshIce, iceHit, runGear, ride, ridingAt,
 } from './public/js/world-map.js';
 
 const TICK_MS = 66;
@@ -37,6 +40,7 @@ export class World {
     this.host = null;
     this.skill = SKILL.normal;
     this.members = [];
+    this.powers = new Powers(this);
     this.nextId = 1;
     this.bombs = [];
     this.nextBomb = 1;
@@ -169,10 +173,14 @@ export class World {
 
   setMap(id) {
     this.map = liveMap(id);
-    this.ice = (this.map.ice ?? []).map(() => ({ hp: ICE_HP, backAt: 0 }));
+    this.iceHp = this.map.gear ? CARGO_HP : ICE_HP;
+    this.ice = (this.map.ice ?? []).map(() => ({ hp: this.iceHp, backAt: 0 }));
+    this.doorsUntil = (this.map.doors ?? []).map(() => 0);
+    runGear(this.map, Date.now());
     this.bombs = [];
     this.pickups = this.map.pickups.map((p, n) => ({ ...p, id: n, backAt: this.room && !this.room.powerups ? Infinity : 0 }));
     this.cells = this.map.cells.map((c, n) => ({ ...c, id: n, backAt: 0, fuseAt: 0 }));
+    this.powers.start(!this.room || this.room.powers);
   }
 
   get people() {
@@ -202,6 +210,7 @@ export class World {
     };
     this.nextId += 1;
     if (hidden && !bot) member.alias = member.name;
+    this.powers.clear(member);
     this.members.push(member);
     if (!bot) this.host ??= member.id;
     if (this.phase === 'lobby') {
@@ -228,7 +237,9 @@ export class World {
     });
     this.send(member, { t: 'place', x: member.x, z: member.z, h: member.y, yaw: member.yaw, seq: member.seq });
     this.send(member, { t: 'pickups', off: this.pickups.filter((p) => p.backAt).map((p) => p.id), cells: this.cells.filter((c) => c.backAt).map((c) => c.id) });
+    this.send(member, { t: 'spot', on: this.powers.on, all: this.powers.spotsNow() });
     if (this.map.ice) this.send(member, { t: 'ice', all: this.ice.map((w) => (w.backAt ? 0 : w.hp)) });
+    if (this.map.doors) this.send(member, { t: 'door', all: this.map.doors.map((d) => !this.map.shut.has(d.door)) });
   }
 
   resume(member, ws) {
@@ -384,9 +395,10 @@ export class World {
     if (this.phase !== 'live' || member.deadUntil) return undefined;
     if (msg.t === 'fire') return this.fire(member, msg);
     if (msg.t === 'throw') return this.toss(member, msg);
+    if (msg.t === 'power') return this.powers.use(member, msg);
     if (msg.t === 'reload' && member.loadout.includes(msg.w)) {
       member.ammo[msg.w] = WEAPONS[msg.w].mag;
-      member.readyAt[msg.w] = Date.now() + WEAPONS[msg.w].reload;
+      member.readyAt[msg.w] = Date.now() + this.powers.reloadTime(member, msg.w);
       member.gun = msg.w;
       this.tell({ t: 'reload', by: member.id, w: msg.w });
     } else if (msg.t === 'shield' && !member.shieldUsed) {
@@ -407,19 +419,22 @@ export class World {
     if (member.deadUntil || s !== member.seq) return;
     const { map } = this;
     const now = Date.now();
-    if (laneAt(map, x, z, h) || laneAt(map, member.x, member.z, member.y)) member.fastUntil = now + 900;
-    const rate = SPEED * 1.15 * (now < member.fastUntil ? LANE_BOOST : 1);
+    const riding = ridingAt(map, x, z, h);
+    if (riding || laneAt(map, x, z, h) || laneAt(map, member.x, member.z, member.y)) member.fastUntil = now + 900;
+    const rate = SPEED * 1.15 * (now < member.fastUntil ? LANE_BOOST : 1) * this.powers.speed(member, now);
+    const leaping = this.powers.has(member, 'leap') || now < (member.leapUntil ?? 0);
+    if (this.powers.has(member, 'leap')) member.leapUntil = now + 1800;
     member.budget = Math.min(3, member.budget + ((now - member.movedAt) / 1000) * rate);
     member.movedAt = now;
     const step = Math.hypot(x - member.x, z - member.z);
-    const [sx, sz] = settle(map, x, z, h);
-    const grounded = h - groundAt(map, sx, sz, h) < 0.25;
+    const [sx, sz] = settle(map, x, z, h, true);
+    const grounded = riding || h - groundAt(map, sx, sz, h) < 0.25;
     const pad = map.pads.some((q) => Math.hypot(q.x - x, q.z - z) < 1.9 && h - q.y < 2.2 && h > q.y - 0.4);
     if (pad) member.padUntil = now + 2800;
     const climb = h - member.base;
     const hanging = !grounded && now - member.airAt > 3500;
-    const flying = climb > (now < member.padUntil ? 6.2 : 1.75) || h < (map.low ?? 0) - 0.1 || hanging;
-    const blocked = step > 0.3 && !canSee(map, [member.x, member.y + 0.6, member.z], [sx, h + 0.6, sz]);
+    const flying = climb > (now < member.padUntil ? (leaping ? 8.6 : 6.2) : leaping ? 4 : 1.75) || h < (map.low ?? 0) - 0.1 || hanging;
+    const blocked = step > 0.3 && !riding && !canSee(map, [member.x, member.y + 0.6, member.z], [sx, h + 0.6, sz]);
     if (step > member.budget || Math.hypot(sx - x, sz - z) > 0.15 || blocked || flying) {
       member.seq += 1;
       [member.x, member.z] = settle(map, member.x, member.z, member.y);
@@ -474,6 +489,7 @@ export class World {
     shooter.ammo[id] -= 1;
     shooter.stats.shots += 1;
     shooter.safeUntil = 0;
+    this.powers.fired(shooter);
     shooter.gun = id;
     const from = [shooter.x, shooter.y + EYE, shooter.z];
     const dir = aimFrom(msg.y, Math.max(-1.5, Math.min(1.5, msg.p)));
@@ -507,10 +523,23 @@ export class World {
       if (!wall.backAt || now < wall.backAt) return;
       const b = this.map.ice[id];
       if (this.members.some((m) => Math.abs(m.x - b.x) < b.w / 2 + 0.9 && Math.abs(m.z - b.z) < b.d / 2 + 0.9 && m.y < b.y + b.h && m.y + 2 > b.y)) return;
-      Object.assign(wall, { hp: ICE_HP, backAt: 0 });
+      Object.assign(wall, { hp: this.iceHp, backAt: 0 });
       this.map.standing.add(id);
       refreshIce(this.map);
-      this.tell({ t: 'ice', id, hp: ICE_HP });
+      this.tell({ t: 'ice', id, hp: this.iceHp });
+    });
+  }
+
+  /* Doors open for anyone who comes close and shut a little later. Everyone is told, so they are open or shut for all at the same time. */
+  runDoors(now) {
+    this.map.doors.forEach((d, id) => {
+      if (this.members.some((m) => !m.deadUntil && Math.abs(m.x - d.x) < d.w / 2 + 3.2 && Math.abs(m.z - d.z) < d.d / 2 + 3.2 && m.y < 2.4 && m.y > -1)) this.doorsUntil[id] = now + 1300;
+      const shut = now >= this.doorsUntil[id];
+      if (shut === this.map.shut.has(id)) return;
+      if (shut) this.map.shut.add(id);
+      else this.map.shut.delete(id);
+      refreshIce(this.map);
+      this.tell({ t: 'door', id, open: !shut });
     });
   }
 
@@ -527,6 +556,13 @@ export class World {
 
   wound(shooter, target, damage, { id, zone, pierce = false, chill = false }) {
     const now = Date.now();
+    const whole = damage;
+    damage = this.powers.absorb(target, damage);
+    if (!damage) {
+      if (shooter !== target) this.send(shooter, { t: 'dealt', to: target.id, damage: whole, zone, absorbed: whole });
+      this.send(target, { t: 'hurt', by: shooter.id, damage: whole, absorbed: whole, chill, x: round(shooter.x), z: round(shooter.z) });
+      return 0;
+    }
     const absorbed = pierce ? 0 : Math.min(target.shield, damage);
     target.shield -= absorbed;
     const taken = Math.min(target.hp, damage - absorbed);
@@ -538,7 +574,8 @@ export class World {
     if (!self) this.send(shooter, { t: 'dealt', to: target.id, damage, zone, absorbed });
     this.send(target, { t: 'hurt', by: shooter.id, damage, absorbed, chill, x: round(shooter.x), z: round(shooter.z) });
     if (target.bot && !self && Math.random() < 0.6) target.target = shooter.id;
-    if (target.hp > 0) return taken;
+    if (target.hp > 0 || this.powers.save(target)) return taken;
+    this.powers.end(target);
     target.deadUntil = now + this.respawnMs;
     target.stats.outs += 1;
     target.stats.streak = 0;
@@ -632,8 +669,8 @@ export class World {
     this.votes.clear();
     this.bombs = [];
     this.result = {
-      t: 'won', map: this.map.id, vote: this.voting, by: winner?.id ?? null, next: this.restMs, room: !!this.room, quick: this.online,
-      list: [...this.members].sort((a, b) => b.tags - a.tags || a.stats.outs - b.stats.outs).map((m) => ({ id: m.id, name: m.name, bot: m.bot, tags: m.tags, ...m.stats, streak: undefined })),
+      t: 'won', seed: Math.floor(Math.random() * 1e6), map: this.map.id, vote: this.voting, by: winner?.id ?? null, next: this.restMs, room: !!this.room, quick: this.online,
+      list: [...this.members].sort((a, b) => b.tags - a.tags || a.stats.outs - b.stats.outs).map((m) => ({ id: m.id, name: m.name, bot: m.bot, outfit: m.outfit, finish: m.finish, gun: m.gun, tags: m.tags, ...m.stats, streak: undefined })),
     };
     this.tell(this.result);
     this.people.forEach((m) => this.closeBook(m, m === winner ? { win: true, xp: XP.win } : {}));
@@ -656,8 +693,10 @@ export class World {
       this.votes.clear();
       this.cells.forEach((c) => Object.assign(c, { backAt: 0, fuseAt: 0 }));
       this.pickups.forEach((q) => { q.backAt = 0; });
+      this.powers.start(this.powers.on);
       this.tell({ t: 'map', map: this.map.id });
       this.tell({ t: 'pickups', off: [], cells: [] });
+      this.tell({ t: 'spot', on: this.powers.on, all: this.powers.spotsNow() });
       this.members.forEach((m) => this.spawn(m));
       this.tell({ t: 'again' });
       this.roster();
@@ -667,7 +706,7 @@ export class World {
   think(bot, dt, now) {
     const { map, skill } = this;
     const eye = [bot.x, bot.y + EYE, bot.z];
-    const sees = (m) => m !== bot && !m.deadUntil && now >= m.safeUntil && Math.hypot(m.x - bot.x, m.z - bot.z) < 22 && canSee(map, eye, [m.x, m.y + 1.2, m.z]);
+    const sees = (m) => m !== bot && !m.deadUntil && now >= m.safeUntil && Math.hypot(m.x - bot.x, m.z - bot.z) < (this.powers.hidden(m, now) ? POWERS.ghost.botSight : 22) && canSee(map, eye, [m.x, m.y + 1.2, m.z]);
     if (now > (bot.lookAt ?? 0)) {
       bot.lookAt = now + 350 + Math.random() * 300;
       const seen = this.members.filter(sees).sort((a, b) => Math.hypot(a.x - bot.x, a.z - bot.z) - Math.hypot(b.x - bot.x, b.z - bot.z));
@@ -688,12 +727,13 @@ export class World {
     const foe = this.members.find((m) => m.id === bot.target && sees(m));
     const [gx, gz] = [bot.goalNode[0] - bot.x, bot.goalNode[1] - bot.z];
     const far = Math.hypot(gx, gz) || 1;
-    const pace = (foe ? 1.7 : 2.9) * skill.pace * dt;
+    const pace = (foe ? 1.7 : 2.9) * skill.pace * dt * (now < bot.slowUntil ? POWERS.frost.slow : 1) * (this.powers.has(bot, 'drive') ? POWERS.drive.speed : 1);
+    ride(map, bot, dt);
     glide(map, bot, (gx / far) * pace + bot.px * dt, (gz / far) * pace + bot.pz * dt, dt);
     const fade = Math.exp(-dt * (bot.grounded ? 9 : 1.4));
     bot.px *= fade;
     bot.pz *= fade;
-    if (bot.grounded && Math.random() < (foe ? 0.03 : 0.004)) bot.vy = JUMP;
+    if (bot.grounded && Math.random() < (foe ? 0.03 : 0.004)) bot.vy = JUMP * (this.powers.has(bot, 'leap') ? 1.2 : 1);
     const wanted = foe ? Math.atan2(-(foe.x - bot.x), -(foe.z - bot.z)) : Math.atan2(-gx, -gz);
     const off = turn(bot.yaw, wanted);
     bot.yaw = turn(0, bot.yaw + Math.sign(off) * Math.min(Math.abs(off), dt * 4.5));
@@ -709,7 +749,7 @@ export class World {
     const weapon = WEAPONS[gun];
     if (bot.ammo[gun] <= 0) {
       bot.ammo[gun] = weapon.mag;
-      bot.readyAt[gun] = now + weapon.reload;
+      bot.readyAt[gun] = now + this.powers.reloadTime(bot, gun);
       this.tell({ t: 'reload', by: bot.id, w: gun });
     }
     bot.shootAt = now + (weapon.interval * (weapon.burst ?? 1.6) + 120 + Math.random() * 480) * skill.slow;
@@ -735,6 +775,7 @@ export class World {
     }
     const dt = Math.min(0.2, (now - this.last) / 1000);
     this.last = now;
+    runGear(this.map, now);
     for (const m of [...this.members]) {
       if (m.deadUntil && now >= m.deadUntil && this.phase === 'live') this.spawn(m);
       if (m.bot && !m.deadUntil && this.phase === 'live') this.think(m, dt, now);
@@ -744,7 +785,9 @@ export class World {
       if (m.past.length > 12) m.past.shift();
     }
     if (this.phase === 'live') this.runBombs(now, dt);
+    if (this.phase === 'live') this.powers.tick(now, dt);
     if (this.map.ice) this.regrow(now);
+    if (this.map.doors) this.runDoors(now);
     for (const m of this.members) {
       if (!m.refillAt || now < m.refillAt) continue;
       m.bombs = Math.min(BOMB.max, m.bombs + 1);
@@ -768,11 +811,11 @@ export class World {
     }
     const list = this.members.map((m) => [
       m.id, round(m.x), round(m.z), round(m.yaw), round(m.pitch), Math.ceil(m.hp),
-      (m.shield > 0 ? 1 : 0) | (now < m.overUntil ? 2 : 0) | (m.deadUntil ? 4 : 0) | (now < m.safeUntil ? 8 : 0), m.gun, round(m.y),
+      (m.shield > 0 ? 1 : 0) | (now < m.overUntil ? 2 : 0) | (m.deadUntil ? 4 : 0) | (now < m.safeUntil ? 8 : 0), m.gun, round(m.y), this.powers.code(m, now),
     ]);
     const text = JSON.stringify(list);
     for (const m of this.members) {
-      if (m.ws?.readyState === 1 && m.ws.bufferedAmount < 60000) m.ws.send(`{"t":"snap","now":${now},"me":[${m.shield},${Math.round(m.charge)},${m.shieldUsed ? 1 : 0},${m.bombs}],"p":${text}}`);
+      if (m.ws?.readyState === 1 && m.ws.bufferedAmount < 60000) m.ws.send(`{"t":"snap","now":${now},"me":[${m.shield},${Math.round(m.charge)},${m.shieldUsed ? 1 : 0},${m.bombs}],"pw":${JSON.stringify(this.powers.state(m, now))},"p":${text}}`);
     }
   }
 }

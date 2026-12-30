@@ -10,7 +10,7 @@ const make = (tag, props = {}, ...kids) => {
   el.append(...kids);
   return el;
 };
-const ORDER = ['mode', 'max', 'bots', 'level', 'goal', 'minutes', 'weapons', 'respawn', 'bombs', 'powerups', 'vote', 'open'];
+const ORDER = ['mode', 'max', 'bots', 'level', 'goal', 'minutes', 'weapons', 'respawn', 'bombs', 'powerups', 'powers', 'vote', 'open'];
 const RULES = {
   mode: { name: 'Players', list: ['mixed', 'people'], text: (v) => (v === 'people' ? 'Real players only' : 'Players and bots') },
   max: { name: 'Most players', list: ROOM_CHOICES.max, text: String },
@@ -20,7 +20,7 @@ const RULES = {
   minutes: { name: 'Time limit', list: ROOM_CHOICES.minutes, text: (v) => (v ? `${v} minutes` : 'No limit') },
   weapons: { name: 'Weapons', list: Object.keys(WEAPON_SETS), text: (v) => WEAPON_SETS[v] },
   respawn: { name: 'Come back after', list: ROOM_CHOICES.respawn, text: (v) => `${v} second${v === 1 ? '' : 's'}` },
-  bombs: { name: 'Energy bombs' }, powerups: { name: 'Power-ups' }, vote: { name: 'Vote for the next map' }, open: { name: 'Anyone can find it' },
+  bombs: { name: 'Energy bombs' }, powerups: { name: 'Power-ups' }, powers: { name: 'Superpowers' }, vote: { name: 'Vote for the next map' }, open: { name: 'Anyone can find it' },
 };
 
 /* One form for making a room and for changing it later in the lobby. */

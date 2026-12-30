@@ -14,7 +14,7 @@ export class Wallet {
     this.owned = (read('owned') ?? '').split(',').filter(Boolean);
     this.old = read('wallet');
     this.token = null;
-    Object.assign(this, { coins: null, xp: Number(read('xp')) || 0, streak: 0, bonusReady: false, selling: false, test: true, saved: true, leftToday: 0, tasks: null, player: null, name: '', stats: {}, links: [], auth: null, notices: [] });
+    Object.assign(this, { coins: null, rev: -1, xp: Number(read('xp')) || 0, streak: 0, bonusReady: false, selling: false, test: true, saved: true, leftToday: 0, tasks: null, player: null, name: '', stats: {}, links: [], auth: null, notices: [] });
   }
 
   get ready() {
@@ -70,6 +70,11 @@ export class Wallet {
   }
 
   take(data) {
+    /* Answers can arrive in the wrong order. An older one must never undo a newer one, like a purchase that was just made. */
+    if (data.rev !== undefined && (data.player ?? this.player) === this.player) {
+      if (data.rev < this.rev) return data;
+      this.rev = data.rev;
+    } else if (data.rev !== undefined) this.rev = data.rev;
     if (data.token) this.keep(data.token);
     if (data.player) {
       write('known', 'yes');
@@ -95,7 +100,7 @@ export class Wallet {
     this.keep(null);
     this.old = null;
     for (const key of ['wallet', 'known', 'owned', 'xp', 'guest', 'pending']) write(key, null);
-    Object.assign(this, { coins: null, xp: 0, owned: [], player: null, name: '', stats: {}, links: [], notices: [], tasks: null, streak: 0, bonusReady: false });
+    Object.assign(this, { coins: null, rev: -1, xp: 0, owned: [], player: null, name: '', stats: {}, links: [], notices: [], tasks: null, streak: 0, bonusReady: false });
   }
 
   /* Opens the account of whoever is signed in. Someone who chose to play as a guest gets a new account if there is none. */
@@ -106,6 +111,14 @@ export class Wallet {
       return data;
     })().finally(() => { this.opening = null; });
     return this.opening;
+  }
+
+  /* Asks for the newest balance and items. After a match it asks twice, because the last coins may still be on their way. */
+  async refresh(again = false) {
+    clearTimeout(this.again);
+    if (!this.ready) return;
+    if (again) this.again = setTimeout(() => this.refresh(), 3500);
+    await this.call('me').catch(() => {});
   }
 
   get now() {

@@ -125,7 +125,7 @@ export async function startServer(port = 3000, options = {}) {
     p.paid ??= { tag: [0, 0], bot: [0, 0], level: [0, 0], xp: 0 };
     const { paid } = p;
     if (event.t === 'end') p.paid = null;
-    p.saving = (p.saving ?? Promise.resolve()).then(() => bank.play(p.purse, event)).then((done) => {
+    bank.later(p.purse, () => bank.play(p.purse, event)).then((done) => {
       if (!done) return;
       const { value, wallet } = done;
       const levels = value.levels * EARN.level;
@@ -137,7 +137,7 @@ export async function startServer(port = 3000, options = {}) {
         line[0] += 1;
         line[1] += value.add;
       }
-      const base = { t: 'coins', add: value.add + levels, coins: wallet.coins, xp: wallet.xp, gained: value.xp, levels: value.levels, done: value.done, full: value.full };
+      const base = { t: 'coins', add: value.add + levels, coins: wallet.coins, xp: wallet.xp, rev: wallet.rev, gained: value.xp, levels: value.levels, done: value.done, full: value.full };
       if (event.t === 'tag') send(p, base);
       else if (!event.left) {
         send(p, { ...base, end: true, total: { xp: paid.xp, lines: [

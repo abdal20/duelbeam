@@ -68,7 +68,7 @@ export function heroMaterial(uniforms, maps) {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute float kind; varying float vKind; varying vec3 vRaw; varying float vHigh;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvKind = kind; vRaw = position;').replace('#include <project_vertex>', '#include <project_vertex>\nvHigh = transformed.y;');
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
-        uniform vec3 lightColor; uniform float flash; uniform float rise; uniform float mood; uniform float blink; uniform float clock; uniform float shake;
+        uniform vec3 lightColor; uniform float flash; uniform float rise; uniform float mood; uniform float blink; uniform float clock; uniform float shake; uniform float ghost;
         varying float vKind; varying vec3 vRaw; varying float vHigh;
         float speck(vec3 p) { return fract(sin(dot(floor(p), vec3(12.99, 78.23, 37.72))) * 43758.55); }
         ${SCREEN}`)
@@ -76,6 +76,7 @@ export function heroMaterial(uniforms, maps) {
         int kind = int(vKind + 0.5);
         float edgeOn = rise * 2.1 - vHigh + speck(vRaw * 60.0) * 0.16;
         if (rise < 1.0 && edgeOn < 0.0) discard;
+        if (ghost > 0.01) { vec2 g = floor(gl_FragCoord.xy); float d = fract(52.9829189 * fract(dot(g, vec2(0.06711056, 0.00583715)))); float edge = pow(1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition))), 2.0); if (d < ghost - edge * 0.55) discard; }
         /* Threads and fur that are too fine for the texture. They fade out with distance. */
         float close = 1.0 - smoothstep(0.0006, 0.0022, length(fwidth(vRaw)));
         if (close > 0.0) {
@@ -98,6 +99,7 @@ export function heroMaterial(uniforms, maps) {
         }
         if (kind == 6) totalEmissiveRadiance = diffuseColor.rgb * (1.5 + 0.5 * sin(clock * 3.0));
         totalEmissiveRadiance += vec3(1.0, 0.75, 0.6) * flash * (0.12 + rim * 1.6);
+        if (ghost > 0.01) totalEmissiveRadiance += vec3(0.5, 0.4, 1.0) * (0.15 + rim) * ghost;
         if (rise < 1.0) totalEmissiveRadiance += lightColor * smoothstep(0.24, 0.0, edgeOn) * 5.0;`);
   };
   material.customProgramCacheKey = () => 'hero';
@@ -188,7 +190,7 @@ export function animateHero(model, { time, dt, id, speed, act, act1, act3, pull,
   }
   if (!rig.eye) {
     const mood = hurt ? MOOD.hurt : model.reload ? MOOD.calm : busy ? MOOD.angry : act === 'wave' ? MOOD.happy : act === 'glitch' ? (act1 > 0.85 ? MOOD.static : MOOD.wink) : act === 'heart' ? MOOD.heart : speed > 3.5 ? MOOD.happy : MOOD.calm;
-    uniforms.mood.value = mood;
+    uniforms.mood.value = model.party?.mood ?? mood;
     uniforms.blink.value = 1 - closing;
     uniforms.shake.value = hurt ? 1 : act === 'glitch' ? act1 * 0.8 : 0.05;
   }

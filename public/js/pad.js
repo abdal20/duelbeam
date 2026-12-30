@@ -2,11 +2,11 @@ import { settings } from './quality.js';
 
 /* Where each button sits: distance in pixels from the firing side and from the bottom, then its size. */
 const PORTRAIT = {
-  stick: ['L', 84, 92, 136], fire: ['R', 70, 104, 104], jump: ['R', 160, 62, 66], bomb: ['R', 158, 140, 62], reload: ['R', 34, 190, 50], zoom: ['R', 100, 206, 56],
+  stick: ['L', 84, 92, 136], fire: ['R', 70, 104, 104], jump: ['R', 160, 62, 66], bomb: ['R', 158, 140, 62], reload: ['R', 34, 190, 50], zoom: ['R', 100, 206, 56], power: ['R', 168, 216, 62],
   over: ['L', 32, 196, 50], shield: ['L', 90, 196, 50], flash: ['L', 148, 196, 50], motion: ['L', 148, 196, 42], swap: ['R', 58, 262, 98, 54],
 };
 const LANDSCAPE = {
-  stick: ['L', 96, 92, 136], fire: ['R', 78, 98, 104], jump: ['R', 168, 48, 64], bomb: ['R', 176, 124, 58], reload: ['R', 30, 186, 48], zoom: ['R', 94, 192, 56],
+  stick: ['L', 96, 92, 136], fire: ['R', 78, 98, 104], jump: ['R', 168, 48, 64], bomb: ['R', 176, 124, 58], reload: ['R', 30, 186, 48], zoom: ['R', 94, 192, 56], power: ['R', 160, 194, 60],
   over: ['L', 44, 196, 48], shield: ['L', 102, 196, 48], flash: ['L', 160, 196, 48], motion: ['L', 160, 196, 40], swap: ['R', 248, 38, 96, 52],
 };
 const SMALL = { stick: 0.86, fire: 0.88 };
@@ -35,6 +35,7 @@ export class Pad {
     const flip = !!settings.lefty;
     for (const [id, [side, x, y, size, tall]] of Object.entries(wide ? LANDSCAPE : PORTRAIT)) {
       const el = this.root.querySelector(`#${id}`);
+      if (!el) continue;
       const { dx = 0, dy = 0, z = 1 } = moved[id] ?? {};
       const shrink = !wide && w < 370 ? SMALL[id] ?? 0.92 : 1;
       const right = (side === 'R') !== flip;

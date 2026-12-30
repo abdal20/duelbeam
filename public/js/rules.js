@@ -300,13 +300,13 @@ export const BOT_LEVELS = { easy: 'Easy', normal: 'Normal', hard: 'Hard' };
 export const ROOM_CHOICES = {
   max: [2, 3, 4, 6, 8, 10, 12], bots: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], minutes: [3, 5, 10, 15, 0], goal: [5, 10, 15, 25, 40], respawn: [1, 3, 5, 8],
 };
-export const ROOM = { mode: 'mixed', name: '', map: 'harbor', max: 8, bots: 3, level: 'normal', minutes: 10, goal: 15, weapons: 'all', bombs: true, powerups: true, respawn: 3, open: false, vote: true };
+export const ROOM = { mode: 'mixed', name: '', map: 'harbor', max: 8, bots: 3, level: 'normal', minutes: 10, goal: 15, weapons: 'all', bombs: true, powerups: true, powers: true, respawn: 3, open: false, vote: true };
 
 export function cleanRoom(raw, maps) {
   const give = raw && typeof raw === 'object' ? raw : {};
   const room = { ...ROOM };
   for (const [key, list] of Object.entries(ROOM_CHOICES)) if (list.includes(give[key])) room[key] = give[key];
-  for (const key of ['bombs', 'powerups', 'open', 'vote']) if (typeof give[key] === 'boolean') room[key] = give[key];
+  for (const key of ['bombs', 'powerups', 'powers', 'open', 'vote']) if (typeof give[key] === 'boolean') room[key] = give[key];
   if (maps.includes(give.map)) room.map = give.map;
   if (typeof give.weapons === 'string' && Object.hasOwn(WEAPON_SETS, give.weapons)) room.weapons = give.weapons;
   if (typeof give.level === 'string' && Object.hasOwn(BOT_LEVELS, give.level)) room.level = give.level;

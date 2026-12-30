@@ -3,7 +3,7 @@ import { MAPS } from './world-map.js';
 /* What the map picker shows. Every map in MAPS needs an entry here and two pictures in /img, and a test checks that. */
 export const MAP_INFO = {
   frost: { about: 'An abandoned mountain lab with a frozen lake, tunnels and watch towers.', size: 'Medium to large', people: '2 to 12', extras: ['Slippery ice', 'Tunnels', 'Ice walls that break', 'Rooftops', 'Snowstorms'] },
-  harbor: { about: 'A wet dock at night, with bridges, gates and a tower to climb.', size: 'Large', people: '4 to 12', extras: ['Bridges', 'Gates', 'Speed lane', 'Rain'] },
+  harbor: { about: 'A working port at night. Fight through the cargo hall, the control tower, the tunnels and the ship.', size: 'Large', people: '2 to 12', extras: ['Cargo ship', 'Lifts and platforms', 'Tunnels', 'Light bridge', 'Rain'] },
   arena: { about: 'Brick halls in the desert. Short walks, quick fights.', size: 'Small', people: '2 to 6', extras: ['Jump pads', 'Close fights', 'Breakable boxes'] },
 };
 const ANY = { name: 'Any map', about: 'Join the first good game, whatever the map is.', size: 'All sizes', people: '2 to 12', extras: ['Shortest wait'] };
