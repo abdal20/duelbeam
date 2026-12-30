@@ -102,3 +102,13 @@ def stitches(p, d, along, gap=0.0085, wide=0.0011, high=0.0007):
     """Small raised stitches on the line where d is zero."""
     return high * smooth(wide * 1.6, wide * 0.5, np.abs(d)) * smooth(0.25, 0.45, np.abs(((along / gap) % 1) - 0.5) * -2 + 1.15)
 def seam(d, deep=0.0014, wide=0.0024): return -deep * np.exp(-(d / wide) ** 2)
+
+def grow(piece, k, center, move=(0, 0, 0), own_bones=False):
+    """Makes a finished piece bigger around a point, and moves it. Colors and small detail come along."""
+    c, m = V(*center), V(*move); back = lambda p: (p - m - c) / k + c; f, fine, look, bones = piece.f, piece.fine, piece.look, piece.bones
+    piece.f = lambda p: f(back(p)) * k
+    if fine: piece.fine = lambda p: fine(back(p)) * k
+    piece.look = lambda p, n, i: look(back(p), n, {**i, 'fine': i['fine'] / k})
+    if own_bones: piece.bones = lambda p: bones(back(p))
+    piece.box = tuple(tuple(float(x) for x in (V(*b) - c) * k + c + m) for b in piece.box); return piece
+def grown(p, k, center, move=(0, 0, 0)): return tuple(float(x) for x in (V(*p) - V(*center)) * k + V(*center) + V(*move))

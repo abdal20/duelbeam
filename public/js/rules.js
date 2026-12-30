@@ -176,23 +176,17 @@ export const FINISHES = {
 };
 
 export const OUTFITS = {
-  unit: { name: 'Unit', blurb: 'The robot everyone starts with.' },
-  cadet: { name: 'Cadet', blurb: 'First day on the job. Has a cap.' },
-  gnash: { name: 'Gnash', blurb: 'Hammerhead. Never skips arm day. One gold tooth.' },
+  astro: { name: 'Astronaut', blurb: 'One small step, one big jump pad. Free for everyone.' },
+  cat: { name: 'Cat', blurb: 'Knocks your things off the shelf. Not sorry.' },
+  dino: { name: 'Dino', blurb: 'Short temper, big smile, no idea what a door is.' },
   bamboo: { name: 'Bamboo', blurb: 'Heavyweight panda. Snacks on his own gear.' },
+  gnash: { name: 'Gnash', blurb: 'Hammerhead. Never skips arm day. One gold tooth.' },
   glitch: { name: 'Glitch', blurb: 'An arcade screen that learned to walk. Her face shows her mood.' },
-  cowboy: { name: 'Sheriff', blurb: 'This harbor is not big enough for two.' },
-  knight: { name: 'Knight', blurb: 'Polite, loud and very shiny.' },
-  pumpkin: { name: 'Pumpkin', blurb: 'Glows in the dark. Cannot help it.' },
-  ninja: { name: 'Ninja', blurb: 'You did not see anything.' },
-  pirate: { name: 'Captain', blurb: 'Lost the ship. Kept the hat.' },
-  astro: { name: 'Astronaut', blurb: 'One small step, one big jump pad.' },
-  cat: { name: 'Cat', blurb: 'Knocks your things off the shelf.' },
-  dino: { name: 'Dino', blurb: 'Short arms, big smile.' },
-  wizard: { name: 'Wizard', blurb: 'Says the beard is real.' },
-  samurai: { name: 'Samurai', blurb: 'Calm face, golden horns.' },
-  king: { name: 'King', blurb: 'Crown, cape and no chores.' },
 };
+export const STARTER = 'astro';
+/* Characters that are gone, and what they cost. Whoever bought one gets these coins back. The astronaut is free now, so it is here too. */
+export const RETIRED = { astro: 900, cowboy: 600, knight: 700, pumpkin: 700, ninja: 800, pirate: 900, wizard: 1100, samurai: 1200, king: 1500 };
+export const RETIRED_NAMES = { astro: 'Astronaut', cowboy: 'Sheriff', knight: 'Knight', pumpkin: 'Pumpkin', ninja: 'Ninja', pirate: 'Captain', wizard: 'Wizard', samurai: 'Samurai', king: 'King' };
 
 export const PRICES = {
   weapon: {
@@ -205,14 +199,67 @@ export const PRICES = {
     steel: 250, woodland: 250, desert: 250, arctic: 250, veteran: 300, carbon: 350, walnut: 350, tiger: 400, donut: 400, marble: 450, damascus: 450,
     glacier: 500, dragon: 550, hive: 600, circuit: 600, chrome: 700, royal: 800, magma: 900, galaxy: 900,
   },
-  outfit: { gnash: 1300, bamboo: 1300, glitch: 1400, cowboy: 600, knight: 700, pumpkin: 700, ninja: 800, pirate: 900, astro: 900, cat: 900, dino: 1000, wizard: 1100, samurai: 1200, king: 1500 },
+  outfit: { cat: 900, dino: 900, bamboo: 1300, gnash: 1300, glitch: 2000 },
 };
 export const PACKS = {
   small: { name: 'Handful', coins: 500, cents: 199 },
   medium: { name: 'Bag', coins: 1400, cents: 499 },
   large: { name: 'Chest', coins: 3200, cents: 999 },
+  huge: { name: 'Vault', coins: 7000, cents: 1999 },
 };
-export const EARN = { welcome: 200, tag: 5, botTag: 2, roundWin: 40, roundPlayed: 15, matchWin: 30, matchPlayed: 15, dailyCap: 400, daily: [50, 60, 70, 80, 90, 100, 150] };
+/* What players earn. The server uses these numbers to pay, the game uses them to explain. */
+export const EARN = { welcome: 500, tag: 10, botTag: 2, match: 25, win: 75, level: 100, daily: [50, 60, 70, 80, 100, 120, 200] };
+/* The most someone can earn by playing in one day. Daily rewards, challenges and level-ups come on top. */
+export const LIMITS = { play: 500, room: 200, bot: 120, perFoe: 12, xp: 3000, pickups: 20 };
+
+/* Challenges. count is what the server adds up during matches. real: needs other people. */
+export const TASKS = {
+  daily: {
+    matches3: { text: 'Finish 3 matches', count: 'matches', goal: 3, coins: 100 },
+    win1: { text: 'Win a match', count: 'wins', goal: 1, coins: 80 },
+    wins2: { text: 'Win 2 matches', count: 'wins', goal: 2, coins: 120 },
+    real10: { text: 'Tag 10 real players', count: 'real', goal: 10, coins: 150, real: true },
+    bots15: { text: 'Tag 15 bots', count: 'bots', goal: 15, coins: 60 },
+    maps3: { text: 'Finish a match on 3 different maps', count: 'maps', goal: 3, coins: 120 },
+    maps2: { text: 'Finish a match on 2 different maps', count: 'maps', goal: 2, coins: 80 },
+    classic5: { text: 'Get 5 tags with classic weapons', count: 'classic', goal: 5, coins: 70 },
+    exotic5: { text: 'Get 5 tags with exotic weapons', count: 'exotic', goal: 5, coins: 70 },
+    power5: { text: 'Collect 5 power-ups', count: 'pickups', goal: 5, coins: 60 },
+    heads8: { text: 'Land 8 head hits', count: 'heads', goal: 8, coins: 80 },
+    bombs2: { text: 'Tag 2 opponents with bombs', count: 'bombs', goal: 2, coins: 90 },
+  },
+  weekly: {
+    matches15: { text: 'Finish 15 matches', count: 'matches', goal: 15, coins: 400 },
+    wins6: { text: 'Win 6 matches', count: 'wins', goal: 6, coins: 450 },
+    real40: { text: 'Tag 40 real players', count: 'real', goal: 40, coins: 500, real: true },
+    tags80: { text: 'Tag 80 opponents', count: 'tags', goal: 80, coins: 350 },
+    power25: { text: 'Collect 25 power-ups', count: 'pickups', goal: 25, coins: 250 },
+    heads40: { text: 'Land 40 head hits', count: 'heads', goal: 40, coins: 300 },
+    days4: { text: 'Finish a match on 4 different days', count: 'days', goal: 4, coins: 350 },
+  },
+};
+const DAY = 864e5;
+export const dayOf = (now = Date.now()) => new Date(now).toISOString().slice(0, 10);
+/* A week is named after its Monday. Both start at midnight UTC. */
+export const weekOf = (now = Date.now()) => dayOf(now - ((new Date(now).getUTCDay() + 6) % 7) * DAY);
+export const endOf = (kind, now = Date.now()) => (kind === 'daily' ? Date.parse(dayOf(now)) + DAY : Date.parse(weekOf(now)) + 7 * DAY);
+export const periodOf = (kind, now) => (kind === 'daily' ? dayOf(now) : weekOf(now));
+/* Everyone gets the same three. They never count the same thing twice, and at most one needs other people. */
+export function tasksOf(kind, period) {
+  let seed = [...`${kind}${period}`].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261);
+  const next = () => {
+    seed = (Math.imul(seed ^ (seed >>> 15), 2246822519) + 0x9e3779b9) >>> 0;
+    return (seed ^ (seed >>> 13)) >>> 0;
+  };
+  const left = Object.keys(TASKS[kind]);
+  const out = [];
+  while (out.length < 3) {
+    const [id] = left.splice(next() % left.length, 1);
+    const task = TASKS[kind][id];
+    if (!out.some((o) => TASKS[kind][o].count === task.count || (TASKS[kind][o].real && task.real))) out.push(id);
+  }
+  return out.sort((a, b) => TASKS[kind][a].coins - TASKS[kind][b].coins);
+}
 
 const CATALOG = { weapon: WEAPONS, skin: FINISHES, outfit: OUTFITS };
 export function priceOf(kind, id) {
@@ -241,7 +288,7 @@ export function cleanLoadout(list, owned = []) {
 }
 
 export const cleanFinish = (id, owned = []) => (owns(owned, 'skin', id) ? id : 'bone');
-export const cleanOutfit = (id, owned = []) => (owns(owned, 'outfit', id) ? id : 'unit');
+export const cleanOutfit = (id, owned = []) => (owns(owned, 'outfit', id) ? id : STARTER);
 
 export const kindOf = (id) => ['classic', 'epic', 'fun'].find((kind) => WEAPONS[id][kind]) ?? 'exotic';
 export const WEAPON_SETS = { all: 'All weapons', classic: 'Classic only', exotic: 'Exotic only', epic: 'Epic only', fun: 'Fun only' };

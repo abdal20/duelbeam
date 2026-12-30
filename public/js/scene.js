@@ -640,7 +640,7 @@ export class Scene {
     this.stage = this.makeStage();
     this.hand.add(this.stage);
     Object.assign(this, { close: 1, wantClose: 1, flourish: 0, heat: 0, yaw: 0, pitch: 0, spin: 0, mode: 'home', zoom: 1, aspect: 1, sight: 0, push: 0, pushed: 0, width: 1, height: 1 });
-    this.outfit = 'unit';
+    this.outfit = 'astro';
     this.setFinish('bone');
     this.setWeapon('pulse');
     this.listenForMotion(canvas.ownerDocument);

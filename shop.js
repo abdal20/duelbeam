@@ -1,23 +1,6 @@
-import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
-import { cleanKey, idOf, today } from './bank.js';
-import { EARN, PACKS } from './public/js/rules.js';
+import { createHash, createHmac, createPublicKey, randomUUID, timingSafeEqual, verify, X509Certificate } from 'node:crypto';
+import { PACKS } from './public/js/rules.js';
 
-const APP = 'capacitor://localhost';
-const COOKIE = 'beamduel';
-
-const readBody = (req, limit = 262144) => new Promise((resolve, reject) => {
-  const parts = [];
-  let size = 0;
-  req.on('data', (part) => {
-    size += part.length;
-    if (size > limit) {
-      reject(Object.assign(new Error('Too much data.'), { status: 413 }));
-      req.destroy();
-    } else parts.push(part);
-  });
-  req.on('end', () => resolve(Buffer.concat(parts)));
-  req.on('error', reject);
-});
 const stop = (status, message) => Object.assign(new Error(message), { status, shown: true });
 
 export function signedByStripe(body, header, secret, now = Date.now()) {
@@ -31,19 +14,44 @@ export function signedByStripe(body, header, secret, now = Date.now()) {
   });
 }
 
-export function makeShop(bank, { stripeKey = '', hookSecret = '', address = '', stripeApi = 'https://api.stripe.com' } = {}) {
+/* Apple Root CA - G3, the start of every App Store signature. */
+const APPLE_ROOT = '63343ABFB89A6A03EBB57E9B3F5FA7BE7C4F5C756F3017B3A8C488C3653E9179';
+/* Marks that only Apple's App Store certificates carry: one for the middle certificate, one for the one that signs. */
+const MIDDLE = Buffer.from('060a2a864886f76364060201', 'hex');
+const SIGNER = Buffer.from('060a2a864886f76364060b01', 'hex');
+
+/* Reads something the App Store signed. Returns null if the signature, the certificates or the dates don't hold up. */
+export function signedByApple(text, { root = APPLE_ROOT, now = Date.now() } = {}) {
+  try {
+    const parts = String(text).split('.');
+    if (parts.length !== 3) return null;
+    const read = (part) => JSON.parse(Buffer.from(part, 'base64url').toString());
+    const head = read(parts[0]);
+    if (head.alg !== 'ES256' || head.x5c?.length !== 3) return null;
+    const [leaf, middle, top] = head.x5c.map((c) => new X509Certificate(Buffer.from(c, 'base64')));
+    if (createHash('sha256').update(top.raw).digest('hex').toUpperCase() !== root) return null;
+    const body = read(parts[1]);
+    const when = Math.min(now, Number(body.signedDate) || now);
+    if (![leaf, middle, top].every((c) => Date.parse(c.validFrom) <= when && when <= Date.parse(c.validTo))) return null;
+    if (!middle.ca || !leaf.checkIssued(middle) || !middle.checkIssued(top) || !leaf.verify(middle.publicKey) || !middle.verify(top.publicKey)) return null;
+    if (!middle.raw.includes(MIDDLE) || !leaf.raw.includes(SIGNER)) return null;
+    const good = verify('sha256', Buffer.from(`${parts[0]}.${parts[1]}`), { key: createPublicKey(leaf.publicKey.export({ type: 'spki', format: 'pem' })), dsaEncoding: 'ieee-p1363' }, Buffer.from(parts[2], 'base64url'));
+    return good ? body : null;
+  } catch {
+    return null;
+  }
+}
+
+/* The App Store wants a UUID to mark who bought something. This makes the same one from the same account every time. */
+export function appAccount(id) {
+  const h = createHash('sha256').update(`apple:${id}`).digest('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
+export function makeShop(bank, { stripeKey = '', hookSecret = '', stripeApi = 'https://api.stripe.com', appStore = false, bundle = 'com.abdalqasha.beamduel', appleRoot } = {}) {
   const live = /^(sk|rk)_live_/.test(stripeKey);
   const selling = /^(sk|rk)_(live|test)_/.test(stripeKey) && ((bank.safe && !!hookSecret) || !live);
-  const visits = new Map();
-  const sweep = setInterval(() => visits.clear(), 3600e3);
-  sweep.unref();
-
-  const limit = (req, name, most) => {
-    const who = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress).split(',')[0].trim();
-    const count = (visits.get(`${name}:${who}`) ?? 0) + 1;
-    visits.set(`${name}:${who}`, count);
-    if (count > most) throw stop(429, 'Too many tries. Wait a while, then try again.');
-  };
+  const products = Object.fromEntries(Object.keys(PACKS).map((id) => [`${bundle}.coins.${id}`, id]));
 
   const stripe = async (path, fields, once) => {
     const answer = await fetch(`${stripeApi}/v1/${path}`, {
@@ -60,105 +68,81 @@ export function makeShop(bank, { stripeKey = '', hookSecret = '', address = '', 
     return data;
   };
 
-  const show = (wallet) => ({
-    coins: wallet.coins, xp: wallet.xp ?? 0, owned: wallet.owned, streak: wallet.bonus_day && wallet.bonus_day >= today(Date.now() - 864e5) ? wallet.streak : 0,
-    bonusReady: wallet.bonus_day !== today(), leftToday: EARN.dailyCap - (wallet.earned_day === today() ? wallet.earned : 0),
-    selling, test: !live, saved: bank.safe,
-  });
-
   const settle = async (session) => {
     if (session.metadata?.game !== 'beam-duel' || session.payment_status !== 'paid' || !!session.livemode !== live) return null;
     return bank.credit(session.id, session.metadata.wallet, session.metadata.pack, String(session.payment_intent ?? session.id));
   };
 
-  const hook = async (req) => {
-    const body = await readBody(req);
-    if (!signedByStripe(body, req.headers['stripe-signature'], hookSecret)) throw stop(400, 'Bad signature.');
-    const { type, data } = JSON.parse(body);
-    if (type === 'checkout.session.completed' || type === 'checkout.session.async_payment_succeeded') await settle(data.object);
-    else if (type === 'charge.refunded' && data.object.refunded) await bank.takeBack(String(data.object.payment_intent));
-    else if (type === 'charge.dispute.created') await bank.takeBack(String(data.object.payment_intent));
-    return { received: true };
+  /* A purchase from the App Store. Reviewers and testers buy in Apple's sandbox, which is signed the same way, so those count too. */
+  const fromApple = async (text, only) => {
+    const deal = signedByApple(text, { root: appleRoot });
+    if (!deal || deal.bundleId !== bundle || !Object.hasOwn(products, deal.productId) || !['Production', 'Sandbox'].includes(deal.environment)) throw stop(400, 'The App Store receipt could not be checked.');
+    if (deal.revocationDate) return { deal, wallet: null };
+    if (only && String(deal.appAccountToken).toLowerCase() !== appAccount(only)) throw stop(409, 'This purchase belongs to another player account. Sign in to that one to get the coins.');
+    const count = Math.max(1, Math.min(10, Number(deal.quantity) || 1));
+    let wallet = null;
+    for (let i = 0; i < count; i += 1) wallet = await bank.credit(`apple:${deal.environment === 'Production' ? '' : 'test:'}${deal.transactionId}${i ? `:${i}` : ''}`, only, products[deal.productId], `apple:${deal.transactionId}${i ? `:${i}` : ''}`) ?? wallet;
+    return { deal, wallet, count };
   };
 
-  const home = (req) => (address || `http://${req.headers.host}`).replace(/\/$/, '');
-  const cookieKey = (req) => cleanKey(String(req.headers.cookie ?? '').split(/;\s*/).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1));
+  const hooks = {
+    stripe: async (body, headers) => {
+      if (!signedByStripe(body, headers['stripe-signature'], hookSecret)) throw stop(400, 'Bad signature.');
+      const { type, data } = JSON.parse(body);
+      if (type === 'checkout.session.completed' || type === 'checkout.session.async_payment_succeeded') await settle(data.object);
+      else if (type === 'charge.refunded' && data.object.refunded) await bank.takeBack(String(data.object.payment_intent));
+      else if (type === 'charge.dispute.created') await bank.takeBack(String(data.object.payment_intent));
+      return { received: true };
+    },
+    /* App Store Server Notifications, version 2. Only refunds change anything here. */
+    appstore: async (body) => {
+      const note = signedByApple(JSON.parse(body).signedPayload, { root: appleRoot });
+      if (!note || note.data?.bundleId !== bundle) throw stop(400, 'Bad signature.');
+      if (!['REFUND', 'REVOKE'].includes(note.notificationType)) return { received: true };
+      const deal = signedByApple(note.data.signedTransactionInfo, { root: appleRoot });
+      if (!deal || deal.bundleId !== bundle) throw stop(400, 'Bad signature.');
+      for (let i = 0; i < Math.max(1, Math.min(10, Number(deal.quantity) || 1)); i += 1) await bank.takeBack(`apple:${deal.transactionId}${i ? `:${i}` : ''}`);
+      return { received: true };
+    },
+  };
 
-  const actions = {
-    wallet: async ({ req, key, wallet, remember }) => {
-      if (wallet) {
-        remember(key);
-        return { key, ...show(wallet) };
-      }
-      limit(req, 'new', 30);
-      const made = await bank.create();
-      remember(made.key);
-      return { key: made.key, fresh: true, ...show(made.wallet) };
-    },
-    recover: async ({ req, body, remember }) => {
-      limit(req, 'recover', 40);
-      const key = cleanKey(body.key);
-      const wallet = key && await bank.open(key);
-      if (!wallet) throw stop(404, 'No wallet has that code. Check every letter.');
-      remember(key);
-      return { key, ...show(wallet) };
-    },
-    bonus: async ({ id, wallet }) => {
-      const after = await bank.bonus(id);
-      return { ...show(after ?? wallet), added: after?.extra ?? 0 };
-    },
-    buy: async ({ id, wallet, body }) => {
-      const after = await bank.buy(id, body.kind, body.id);
-      if (!after && !wallet.owned.includes(`${body.kind}:${body.id}`)) throw stop(409, 'You don’t have enough coins for that.');
-      return show(after ?? wallet);
-    },
-    checkout: async ({ req, id, body }) => {
+  const signed = {
+    checkout: async (at) => {
+      if (at.app) throw stop(403, 'Buy coins with the App Store in the app.');
       if (!selling) throw stop(503, 'Coins are not for sale yet.');
-      if (req.headers.origin === APP) throw stop(403, 'Coins are not for sale in the app.');
-      if (body.adult !== true) throw stop(400, 'Please confirm that you may buy this.');
-      if (typeof body.pack !== 'string' || !Object.hasOwn(PACKS, body.pack)) throw stop(400, 'That pack doesn’t exist.');
-      limit(req, 'checkout', 40);
-      const pack = PACKS[body.pack];
+      if (at.body.adult !== true) throw stop(400, 'Please confirm that you may buy this.');
+      if (typeof at.body.pack !== 'string' || !Object.hasOwn(PACKS, at.body.pack)) throw stop(400, 'That pack doesn’t exist.');
+      at.limit('checkout', 40);
+      const pack = PACKS[at.body.pack];
+      const { id } = at.wallet;
       const session = await stripe('checkout/sessions', {
         mode: 'payment', 'payment_method_types[0]': 'card', client_reference_id: id,
         'line_items[0][quantity]': '1', 'line_items[0][price_data][currency]': 'usd', 'line_items[0][price_data][unit_amount]': String(pack.cents),
         'line_items[0][price_data][product_data][name]': `${pack.coins} Beam Duel coins`,
-        'metadata[game]': 'beam-duel', 'metadata[wallet]': id, 'metadata[pack]': body.pack,
-        success_url: `${home(req)}/?paid={CHECKOUT_SESSION_ID}`, cancel_url: `${home(req)}/?paid=no`,
+        'metadata[game]': 'beam-duel', 'metadata[wallet]': id, 'metadata[pack]': at.body.pack,
+        success_url: `${at.home}/?paid={CHECKOUT_SESSION_ID}`, cancel_url: `${at.home}/?paid=no`,
       }, randomUUID());
       return { url: session.url, session: session.id };
     },
-    settle: async ({ id, body }) => {
-      if (!/^cs_(test|live)_\w{10,200}$/.test(body.session ?? '') || !selling) throw stop(400, 'That payment was not found.');
-      const session = await stripe(`checkout/sessions/${body.session}`);
-      if (session.metadata?.wallet !== id) throw stop(404, 'That payment was not found.');
+    settle: async (at) => {
+      if (!/^cs_(test|live)_\w{10,200}$/.test(at.body.session ?? '') || !selling) throw stop(400, 'That payment was not found.');
+      const session = await stripe(`checkout/sessions/${at.body.session}`);
+      if (session.metadata?.wallet !== at.wallet.id) throw stop(404, 'That payment was not found.');
       const added = await settle(session);
-      return { ...show(await bank.store.find(id)), paid: session.payment_status === 'paid', open: session.status === 'open', added: added ? PACKS[session.metadata.pack].coins : 0 };
+      const paid = session.payment_status === 'paid';
+      /* The message from Stripe often gets here first. added still says what was bought, so the player sees it either way. */
+      return { ...at.show(await bank.store.find(at.wallet.id)), paid, open: session.status === 'open', added: added ? PACKS[session.metadata.pack].coins : 0, bought: paid ? PACKS[session.metadata.pack]?.coins : 0 };
+    },
+    appbuy: async (at) => {
+      if (!appStore) throw stop(503, 'Coins are not for sale in the app yet.');
+      at.limit('appbuy', 120);
+      const { deal, wallet, count } = await fromApple(at.body.receipt, at.wallet.id);
+      return { ...at.show(wallet ?? await bank.store.find(at.wallet.id)), transaction: String(deal.transactionId), added: wallet ? PACKS[products[deal.productId]].coins * count : 0 };
     },
   };
-
-  const answer = async (req, res, path) => {
-    const secure = home(req).startsWith('https');
-    const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', Vary: 'Origin' };
-    if (req.headers.origin === APP) Object.assign(headers, { 'Access-Control-Allow-Origin': APP, 'Access-Control-Allow-Headers': 'authorization, content-type', 'Access-Control-Max-Age': '86400' });
-    const reply = (status, data) => res.writeHead(status, headers).end(data ? JSON.stringify(data) : '');
-    const name = path.slice('/api/'.length);
-    try {
-      if (req.method === 'OPTIONS') return reply(204);
-      if (req.method !== 'POST') throw stop(405, 'Use POST.');
-      if (name === 'stripe') return reply(200, await hook(req));
-      if (!Object.hasOwn(actions, name)) throw stop(404, 'Not found.');
-      if (!/^application\/json/.test(req.headers['content-type'] ?? '')) throw stop(415, 'Send JSON.');
-      const body = JSON.parse((await readBody(req, 4096)).toString() || '{}') ?? {};
-      const key = cleanKey(String(req.headers.authorization ?? '').replace(/^Bearer /, '')) ?? cookieKey(req);
-      const wallet = key ? await bank.open(key) : null;
-      if (!wallet && !['wallet', 'recover'].includes(name)) throw stop(401, 'Your wallet was not found.');
-      const remember = (value) => { headers['Set-Cookie'] = `${COOKIE}=${value}; Path=/api; Max-Age=34560000; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`; };
-      return reply(200, await actions[name]({ req, body, key, wallet, id: key && idOf(key), remember }));
-    } catch (error) {
-      if (!error.shown && !(error instanceof SyntaxError)) console.error('Shop error:', error.message);
-      return reply(error.status ?? (error instanceof SyntaxError ? 400 : 500), { error: error.shown ? error.message : 'Something went wrong. Try again in a moment.' });
-    }
-  };
-  return { answer, selling, live, close: () => clearInterval(sweep) };
+  /* What the client may offer. The phone app only ever sees the App Store. */
+  const offer = (app, wallet) => (app
+    ? { selling: appStore ? 'apple' : false, test: false, ...(appStore && wallet && { buyer: appAccount(wallet.id), products: Object.fromEntries(Object.entries(products).map(([k, v]) => [v, k])) }) }
+    : { selling, test: !live });
+  return { signed, hooks, offer, selling, live };
 }

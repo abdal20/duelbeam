@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 /* Characters that were sculpted and saved as GLB files (made by tools/characters). They share one skeleton with everyone else. */
-export const HEROES = { gnash: 1, bamboo: 1, glitch: 1 };
+export const HEROES = { astro: 1, cat: 1, dino: 1, bamboo: 1, gnash: 1, glitch: 1 };
 export const isHero = (id) => Object.hasOwn(HEROES, id);
 
 const ready = new Map();
@@ -114,7 +114,7 @@ export function animateHero(model, { time, dt, id, speed, act, act1, act3, pull,
   }
   const b = (time - (face.blinkFrom ?? -9)) / 0.17;
   const closing = b < 1 ? Math.sin(b * Math.PI) : 0;
-  face.narrow += ((hurt ? -0.55 : busy ? 0.32 : act === 'flex' ? -0.3 : 0) - face.narrow) * ease(14, dt);
+  face.narrow += ((hurt ? -0.55 : busy ? 0.32 : act === 'flex' || act === 'roar' ? -0.3 : act === 'lick' ? 0.55 : 0) - face.narrow) * ease(14, dt);
   if (time > (face.lookAt ?? 0)) {
     face.lookAt = time + 0.7 + Math.random() * 2.2;
     face.to = busy || speed > 2 ? [0, 0] : [(Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.2];

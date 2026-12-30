@@ -24,7 +24,12 @@ export class Wardrobe {
         this.model.rest = 0.85;
       }
       const mine = this.model;
-      mine.wait?.then(() => { mine.mesh.frustumCulled = false; });
+      /* Nobody is shown until the character is really here, so there is no stand-in on the stage. */
+      if (mine.wait) mine.group.visible = false;
+      mine.wait?.then(() => {
+        mine.mesh.frustumCulled = false;
+        mine.group.visible = true;
+      });
       this.scene.guest = new THREE.Group().add(this.model.group);
       this.scene.hand.add(this.scene.guest);
     }

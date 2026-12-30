@@ -10,22 +10,12 @@ const PARENT = Array.from({ length: 25 }, (_, i) => (i === 0 ? -1 : [1, 5, 10, 1
 const KIND = { shell: 0, trim: 1, dark: 2, light: 3, metal: 5, plastic: 6, glow: 7, cloth: 8, glove: 9, palm: 10, fur: 11 };
 
 export const SLEEVES = {
-  unit: { glove: 0x34323e, palm: 0x1d1a23, sleeve: 0x4a4656, plates: 'shell', band: 'light' },
-  cadet: { glove: 0x23467c, palm: 0x7a4a24, sleeve: 0x2f5fa8, plates: 'cloth', plate: 0x1c3a6b, stripes: 0xffc94a },
-  cowboy: { glove: 0x9a5f2c, palm: 0x6b3d18, sleeve: 0xa8332a, plates: 'cloth', plate: 0x7a4a24, fringe: 0x7a4a24, buckle: 0xffc94a },
-  knight: { glove: 0x3a3338, palm: 0x4a2c18, sleeve: 0x8f98a6, plates: 'metal', plate: 0xc3cad4, chain: true, trims: 0xffc94a },
-  pumpkin: { glove: 0x3f5a24, palm: 0x2c4018, sleeve: 0xd9660e, plates: 'plastic', plate: 0xf07a14, band: 'glow', glow: 0xffd24a },
-  ninja: { glove: 0x16161c, palm: 0x0c0c10, sleeve: 0x1b1b22, plates: 'metal', plate: 0x3b3e48, wraps: 0x3a3a46 },
-  pirate: { glove: 0x4a2a14, palm: 0x2e190c, sleeve: 0x7c1626, plates: 'cloth', plate: 0x2a1414, cuff: 0xf3ead8, buckle: 0xffc94a },
-  astro: { glove: 0xe9edf2, palm: 0x8d96a3, sleeve: 0xf2f4f7, plates: 'plastic', plate: 0xc9d2dc, rings: 0xff7a14, puffy: true },
-  cat: { glove: 0x3b3440, palm: 0xff9db4, sleeve: 0x4a4150, plates: 'fur', plate: 0x544a5c, fur: true, claws: 0xf3ead8 },
-  dino: { glove: 0x3fa35a, palm: 0xbfe08a, sleeve: 0x3fa35a, plates: 'plastic', plate: 0xf2b33a, spikes: 0xf2b33a, claws: 0xfff3dc },
-  wizard: { glove: 0x3a2a78, palm: 0x281c56, sleeve: 0x4a35a0, plates: 'cloth', plate: 0x6b52d0, cuff: 0x6b52d0, wide: true, trims: 0xffd45c },
-  samurai: { glove: 0x23202a, palm: 0x3b2418, sleeve: 0x7d1420, plates: 'metal', plate: 0xa32332, slats: true, trims: 0xffc94a },
+  astro: { glove: 0x23305a, palm: 0x4a5374, sleeve: 0xf3f1ea, plates: 'plastic', plate: 0xf3f1ea, rings: 0xff7a1f, puffy: true },
+  cat: { glove: 0xfff0d8, palm: 0xf08d93, sleeve: 0xf3e6cb, plates: 'fur', plate: 0xee8a35, fur: true, cuff: 0xc4313f, claws: 0xfff6e6 },
+  dino: { glove: 0x46a96c, palm: 0xf6e6a8, sleeve: 0xffc21f, plates: 'plastic', plate: 0x7fcf6a, spikes: 0xff7a2e, claws: 0xfff3d6, cuff: 0xf3f5f5 },
   gnash: { glove: 0x23262d, palm: 0x14161b, sleeve: 0x3f6f8f, plates: 'cloth', plate: 0x3b404b, stripes: 0xff6a2b },
   bamboo: { glove: 0x24222a, palm: 0x8a6a70, sleeve: 0x3f8a56, plates: 'fur', plate: 0x34313b, fur: true, claws: 0x4a4048 },
   glitch: { glove: 0x1b1b24, palm: 0x101017, sleeve: 0x6a4bd8, plates: 'plastic', plate: 0xf0f0f7, puffy: true, rings: 0xff3f94 },
-  king: { glove: 0xf3ead8, palm: 0xcfc2a6, sleeve: 0x7a1f8a, plates: 'metal', plate: 0xffc94a, cuff: 0xf7f2e8, trims: 0xffc94a },
 };
 
 const unpack = (text, Type) => new Type(Uint8Array.from(atob(text), (c) => c.charCodeAt(0)).buffer);
@@ -51,7 +41,7 @@ const place = (x, y, z, rx = 0, ry = 0, rz = 0, s = 1) => new THREE.Matrix4().co
 const lathe = (points, sides = 26) => new THREE.LatheGeometry(points.map(([r, y]) => new THREE.Vector2(r, y)), sides);
 
 function buildArm(side, outfit) {
-  const look = SLEEVES[outfit] ?? SLEEVES.unit;
+  const look = SLEEVES[outfit] ?? SLEEVES.astro;
   const out = { position: [], normal: [], joint: [], weight: [], part: [], tone: [], seam: [], index: [] };
   const tone = new THREE.Color();
   const v = new THREE.Vector3();
@@ -285,7 +275,7 @@ export class Arm {
     this.bones = this.rest.map(() => Object.assign(new THREE.Bone(), { matrixAutoUpdate: false, matrixWorldAutoUpdate: false }));
     this.uniforms = Object.assign(skinUniforms(), { trimColor: { value: new THREE.Color(0x4d3c63) }, lightColor: { value: new THREE.Color(0x7fd4ff) } });
     setSkin(this.uniforms, { shell: 0xf4eee2 }, 2.2);
-    this.mesh = new THREE.SkinnedMesh(shapeOf(side, 'unit'), armMaterial(this.uniforms));
+    this.mesh = new THREE.SkinnedMesh(shapeOf(side, 'astro'), armMaterial(this.uniforms));
     this.mesh.bind(new THREE.Skeleton(this.bones, this.rest.map((m) => m.clone().invert())), new THREE.Matrix4());
     this.mesh.frustumCulled = false;
     this.mesh.bindMode = THREE.DetachedBindMode;
@@ -294,7 +284,7 @@ export class Arm {
   }
 
   wear(outfit, look) {
-    this.mesh.geometry = shapeOf(this.side, outfit in SLEEVES ? outfit : 'unit');
+    this.mesh.geometry = shapeOf(this.side, outfit in SLEEVES ? outfit : 'astro');
     setSkin(this.uniforms, look, 2.2);
     this.uniforms.trimColor.value.setHex(look.trim);
   }

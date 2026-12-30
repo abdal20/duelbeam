@@ -4,11 +4,12 @@ import { createServer } from 'node:http';
 import { createHmac } from 'node:crypto';
 import { WebSocket } from 'ws';
 import { startServer } from './server.js';
-import { signedByStripe } from './shop.js';
+import { signedByApple, signedByStripe } from './shop.js';
 import { Bank, openBank, newKey, cleanKey, idOf } from './bank.js';
-import { WEAPONS, PRICES, PACKS, EARN, priceOf, owns, cleanLoadout, cleanFinish, cleanOutfit } from './public/js/rules.js';
+import { claimDaily, claimTask, playEvent } from './economy.js';
+import { WEAPONS, PRICES, PACKS, EARN, LIMITS, OUTFITS, RETIRED, TASKS, priceOf, owns, cleanLoadout, cleanFinish, cleanOutfit, dayOf, weekOf, tasksOf, xpFor } from './public/js/rules.js';
+import { makeBank } from './tools/testing/bank.js';
 
-const makeBank = globalThis.makeBank ?? (() => openBank());
 const SECRET = 'whsec_test';
 
 async function fakeStripe() {
@@ -50,47 +51,162 @@ async function open(options = {}) {
   return { stripe, bank, server, call, hook, close: () => { server.close(); stripe.close(); } };
 }
 
+const give = (bank, id, coins) => bank.change(id, (w, pay) => { pay({ id: `gift:${id}:${Math.random()}`, kind: 'gift', coins }); });
+/* Every coin must be explained by a line in the ledger. */
+async function balanced(bank, id) {
+  const wallet = await bank.store.find(id);
+  const list = await bank.store.history(id, 10000);
+  assert.equal(list.reduce((sum, l) => sum + l.coins, 0), wallet.coins);
+  return wallet;
+}
+
 test('a wallet starts with coins, comes back with its code, and stays private', async () => {
   const s = await open();
   const made = await s.call('wallet');
-  assert.equal(made.coins, EARN.welcome);
+  assert.equal(made.coins, 500);
   assert.match(made.key, /^(\w{5}-){3}\w{5}$/);
+  assert.match(made.player, /^BD-\w{4}-\w{4}$/);
   assert.match(made.headers.get('set-cookie'), /HttpOnly; SameSite=Lax/);
   assert.equal((await s.call('wallet', made.key)).fresh, undefined);
   assert.equal((await s.call('wallet', null, {}, { Cookie: `beamduel=${made.key}` })).key, made.key);
-  assert.equal((await s.call('recover', null, { key: made.key.toLowerCase().replaceAll('-', ' ') })).key, made.key);
+  assert.equal((await s.call('recover', null, { key: made.key.toLowerCase().replaceAll('-', ' ') })).player, made.player);
   assert.equal((await s.call('recover', null, { key: newKey() })).status, 404);
   assert.equal((await s.call('buy', null, { kind: 'skin', id: 'steel' })).status, 401);
   assert.equal((await s.call('wallet', null, 'not json')).status, 400);
+  assert.equal((await s.call('constructor')).status, 404);
   s.close();
 });
 
 test('things cost their price once and never more than the player has', async () => {
   const s = await open();
   const { key } = await s.call('wallet');
-  assert.equal((await s.call('buy', key, { kind: 'skin', id: 'steel' })).status, 409);
-  await s.bank.earn(idOf(key), 300);
-  const all = await Promise.all([1, 2, 3].map(() => s.call('buy', key, { kind: 'skin', id: 'steel' })));
+  const id = idOf(key);
+  assert.equal((await s.call('buy', key, { kind: 'outfit', id: 'glitch' })).status, 409);
+  const all = await Promise.all([1, 2, 3, 4].map(() => s.call('buy', key, { kind: 'skin', id: 'steel' })));
   assert.ok(all.every((r) => r.status === 200));
-  const after = await s.call('wallet', key);
-  assert.equal(after.coins, EARN.welcome + 300 - PRICES.skin.steel);
-  assert.deepEqual(after.owned, ['skin:steel']);
-  for (const [kind, id] of [['skin', 'bone'], ['skin', '__proto__'], ['constructor', 'x'], ['weapon', 5]]) assert.equal((await s.call('buy', key, { kind, id })).status, 409);
+  await Promise.all(['desert', 'arctic', 'woodland'].map((x) => s.call('buy', key, { kind: 'skin', id: x })));
+  const after = await balanced(s.bank, id);
+  assert.equal(after.coins, 500 - PRICES.skin.steel - PRICES.skin.desert);
+  assert.equal(after.owned.length, 2);
+  for (const [kind, x] of [['skin', 'bone'], ['skin', '__proto__'], ['constructor', 'x'], ['weapon', 5], ['outfit', 'king'], ['outfit', 'astro']]) assert.equal((await s.call('buy', key, { kind, id: x })).status, 409);
   s.close();
 });
 
-test('the daily bonus pays once a day and earning stops at the cap', async () => {
+test('the daily reward pays once a day, grows for a week and starts over', async () => {
   const s = await open();
   const { key } = await s.call('wallet');
-  const both = await Promise.all([s.call('bonus', key), s.call('bonus', key)]);
-  assert.deepEqual(both.map((r) => r.added).sort((a, b) => a - b), [0, EARN.daily[0]]);
   const id = idOf(key);
-  assert.equal((await s.bank.store.bonus(id, '2030-01-02', '2030-01-01')).streak, 1);
-  assert.equal((await s.bank.store.bonus(id, '2030-01-03', '2030-01-02')).extra, EARN.daily[1]);
-  assert.equal((await s.bank.earn(id, EARN.dailyCap - 5)).extra, EARN.dailyCap - 5);
-  assert.equal((await s.bank.earn(id, 40)).extra, 5);
-  assert.equal((await s.bank.earn(id, 40)).extra, 0);
-  assert.equal((await s.bank.store.earn(id, 40, '2030-01-01')).extra, 40);
+  const both = await Promise.all([s.call('bonus', key), s.call('bonus', key), s.call('bonus', key)]);
+  assert.deepEqual(both.map((r) => r.added).sort((a, b) => a - b), [0, 0, 50]);
+  const start = Date.UTC(2030, 0, 1, 12);
+  const week = [];
+  for (let i = 0; i < 9; i += 1) week.push((await s.bank.bonus(id, start + i * 864e5)).value.added);
+  assert.deepEqual(week, [...EARN.daily, EARN.daily[0], EARN.daily[1]]);
+  assert.equal((await s.bank.bonus(id, start + 12 * 864e5)).value.added, EARN.daily[0]);
+  await balanced(s.bank, id);
+  s.close();
+});
+
+/* A wallet without a store, to look at the rules alone. */
+function paper(more = {}) {
+  const w = { id: 'me', coins: 0, owned: [], streak: 0, bonus_day: null, earned: 0, earned_day: null, xp: 0, player: 'BD-1', paid_level: 1, stats: {}, tasks: {}, play: {}, notices: [], outfit: null, ...more };
+  const lines = new Map();
+  const pay = (line) => {
+    const known = lines.get(line.id);
+    if (!known || line.sum) {
+      lines.set(line.id, { ...line, coins: (known?.coins ?? 0) + line.coins });
+      w.coins += line.coins;
+    }
+    return line;
+  };
+  return { w, pay, lines, play: (event, now = NOW) => playEvent(w, pay, { match: 'm', xp: 0, ...event }, now) };
+}
+const NOW = Date.UTC(2026, 11, 29, 15);
+const over = { t: 'end', fair: true, real: 1, win: false, map: 'harbor', stats: { tags: 3, shots: 30, hits: 12, heads: 2, outs: 1, damage: 300, best: 2, bombs: 0 }, pickups: 2 };
+
+test('playing pays what the rules say', () => {
+  const p = paper();
+  assert.equal(p.play({ t: 'tag', foe: 'a' }).add, 10);
+  assert.equal(p.play({ t: 'tag', bot: true }).add, 2);
+  assert.deepEqual(p.play({ ...over, win: true }).lines, [{ name: 'match', coins: 25 }, { name: 'win', coins: 75 }]);
+  assert.equal(p.w.coins, 112);
+  assert.equal(p.lines.size, 1);
+  assert.deepEqual([p.w.stats.matches, p.w.stats.wins, p.w.stats.tags, p.w.stats.real, p.w.stats.bots, p.w.stats.hits], [1, 1, 3, 1, 1, 12]);
+  const levels = paper({ xp: xpFor(2) - 5 }).play({ t: 'tag', foe: 'a', xp: 10 });
+  assert.equal(levels.levels, 1);
+});
+
+test('coins can not be farmed', () => {
+  const bots = paper();
+  for (let i = 0; i < 300; i += 1) bots.play({ t: 'tag', bot: true, xp: 4 });
+  for (let i = 0; i < 20; i += 1) bots.play({ ...over, real: 0, win: true, match: `b${i}` });
+  assert.equal([...bots.lines.values()].filter((l) => l.kind === 'match').reduce((sum, l) => sum + l.coins, 0), LIMITS.bot);
+  const friend = paper();
+  for (let i = 0; i < 100; i += 1) friend.play({ t: 'tag', foe: 'friend', room: true });
+  assert.equal(friend.w.coins, LIMITS.perFoe * EARN.tag);
+  for (let i = 0; i < 30; i += 1) friend.play({ ...over, win: true, room: true, match: `r${i}` });
+  assert.equal(friend.w.play.room, LIMITS.room);
+  const busy = paper();
+  for (let i = 0; i < 100; i += 1) busy.play({ t: 'tag', foe: `x${i}`, xp: 100 });
+  assert.deepEqual([busy.w.play.all, busy.w.xp], [LIMITS.play, LIMITS.xp]);
+  const levels = [...busy.lines.values()].filter((l) => l.kind === 'level').length;
+  assert.equal(busy.w.coins, LIMITS.play + levels * EARN.level);
+  busy.play({ t: 'tag', foe: 'new' }, NOW + 864e5);
+  assert.equal(busy.w.play.all, EARN.tag);
+  const lazy = paper();
+  for (const event of [{ t: 'tag', foe: 'a', idle: true }, { t: 'tag', foe: 'me' }, { t: 'tag', foe: null }, { ...over, fair: false }, { ...over, left: true }]) assert.equal(lazy.play(event).add, 0);
+  assert.equal(lazy.w.tasks.d.count.matches ?? 0, 0);
+  assert.equal(lazy.w.tasks.d.count.real ?? 0, 0);
+});
+
+test('challenges count what happened, pay once, and are never lost at midnight', () => {
+  for (const kind of ['daily', 'weekly']) {
+    for (let i = 0; i < 400; i += 1) {
+      const list = tasksOf(kind, dayOf(NOW + i * 864e5)).map((id) => TASKS[kind][id]);
+      assert.equal(new Set(list.map((t) => t.count)).size, 3);
+      assert.ok(list.filter((t) => t.real).length <= 1);
+    }
+    for (const t of Object.values(TASKS[kind])) assert.ok(kind === 'daily' ? t.coins >= 50 && t.coins <= 150 : t.coins >= 250 && t.coins <= 500);
+  }
+  assert.equal(weekOf(Date.UTC(2026, 11, 28)), '2026-12-28');
+  assert.equal(weekOf(Date.UTC(2027, 0, 3, 23)), '2026-12-28');
+  const finish = (p, now) => {
+    for (const id of tasksOf('daily', dayOf(now))) {
+      const { count, goal } = TASKS.daily[id];
+      p.w.tasks.d.count[count] = ['maps', 'days'].includes(count) ? Array.from({ length: goal }, (_, i) => `${i}`) : goal;
+    }
+  };
+  const p = paper();
+  const [first] = tasksOf('daily', dayOf(NOW));
+  assert.deepEqual(claimTask(p.w, p.pay, 'daily', first, NOW), { added: 0 });
+  finish(p, NOW);
+  assert.equal(claimTask(p.w, p.pay, 'daily', first, NOW).added, TASKS.daily[first].coins);
+  assert.equal(claimTask(p.w, p.pay, 'daily', first, NOW).added, 0);
+  const unlisted = Object.keys(TASKS.daily).find((id) => !tasksOf('daily', dayOf(NOW)).includes(id));
+  for (const id of [unlisted, '__proto__', 'x']) assert.ok(claimTask(p.w, p.pay, 'daily', id, NOW).missing);
+  assert.ok(claimTask(p.w, p.pay, 'constructor', first, NOW).missing);
+  claimDaily(p.w, p.pay, NOW + 864e5);
+  const all = tasksOf('daily', dayOf(NOW)).reduce((sum, id) => sum + TASKS.daily[id].coins, 0);
+  assert.equal(p.w.coins, all + EARN.daily[0]);
+  assert.equal(p.w.notices.length, 2);
+  const q = paper();
+  for (const map of ['harbor', 'harbor', 'frost']) q.play({ ...over, map });
+  assert.deepEqual([q.w.tasks.d.count.maps, q.w.tasks.d.count.matches, q.w.tasks.w.count.days], [['harbor', 'frost'], 3, [dayOf(NOW)]]);
+});
+
+test('characters that are gone are paid back once, and the rest stay', async () => {
+  const s = await open();
+  const { key } = await s.call('wallet');
+  const id = idOf(key);
+  await s.bank.change(id, (w) => { Object.assign(w, { owned: ['outfit:king', 'outfit:astro', 'outfit:gnash', 'skin:gold', 'weapon:saturn'], outfit: 'king' }); });
+  const [a, b] = await Promise.all([s.call('wallet', key), s.call('wallet', key)]);
+  const after = await balanced(s.bank, id);
+  assert.equal(after.coins, 500 + RETIRED.king + RETIRED.astro);
+  assert.deepEqual(after.owned, ['outfit:gnash', 'skin:gold', 'weapon:saturn']);
+  assert.equal(after.outfit, null);
+  assert.deepEqual([...a.notices, ...b.notices].map((n) => n.id).includes('king'), true);
+  assert.deepEqual((await s.call('seen', key)).notices, []);
+  assert.equal(cleanOutfit('king', ['outfit:king']), 'astro');
   s.close();
 });
 
@@ -101,6 +217,7 @@ test('a paid checkout adds the coins exactly once', async () => {
   assert.equal((await s.call('checkout', key, { pack: 'medium' })).status, 400);
   assert.equal((await s.call('checkout', key, { pack: 'free', adult: true })).status, 400);
   assert.equal((await s.call('checkout', key, { pack: 'medium', adult: true }, { Origin: 'capacitor://localhost' })).status, 403);
+  assert.equal((await s.call('checkout', key, { pack: 'medium', adult: true }, { Origin: 'https://evil.example' })).status, 403);
   const { url, session } = await s.call('checkout', key, { pack: 'medium', adult: true, cents: 1, coins: 1e6 });
   assert.ok(url.startsWith('https://'));
   const paid = s.stripe.sessions.get(session);
@@ -145,8 +262,7 @@ test('real sales stay off without a real database', async () => {
 test('the server only lets players use what they own, and pays for tags', async () => {
   const s = await open();
   const { key } = await s.call('wallet');
-  await s.bank.earn(idOf(key), 400);
-  await s.bank.store.bonus(idOf(key), '2030-01-01', 'x');
+  const other = await s.call('wallet');
   await s.call('buy', key, { kind: 'weapon', id: 'bubbler' });
   const join = async (first) => {
     const ws = new WebSocket(`ws://localhost:${s.server.port}/ws`);
@@ -162,15 +278,26 @@ test('the server only lets players use what they own, and pays for tags', async 
   const world = [...s.server.worlds.values()][0];
   const [me] = world.people;
   assert.deepEqual(me.loadout, ['bubbler', 'pulse', 'ripper']);
-  assert.deepEqual([me.finish, me.outfit], ['bone', 'unit']);
-  const b = await join({ t: 'world', how: 'join', code: world.code, name: 'B', wallet: newKey(), ...wanted });
+  assert.deepEqual([me.finish, me.outfit], ['bone', 'astro']);
+  const b = await join({ t: 'world', how: 'join', code: world.code, name: 'B', wallet: other.key, ...wanted });
   const foe = world.people[1];
-  assert.deepEqual([foe.loadout, foe.purse], [['pulse', 'ripper', 'longshot'], null]);
-  await s.bank.store.earn(idOf(key), 0, '2031-01-01');
+  assert.deepEqual([foe.loadout, foe.purse], [['pulse', 'ripper', 'longshot'], idOf(other.key)]);
   world.wound(me, foe, 200, { id: 'pulse', zone: 'body' });
   for (let i = 0; i < 200 && !a.log.some((m) => m.t === 'coins'); i += 1) await new Promise((r) => setTimeout(r, 10));
   assert.equal(a.log.find((m) => m.t === 'coins').add, EARN.tag);
   assert.equal(b.log.some((m) => m.t === 'coins'), false);
+  /* The end of a match pays both, with a list of where the coins came from. */
+  for (const m of world.people) Object.assign(m, { playedMs: 60000 });
+  foe.stats.shots = 9;
+  me.stats.shots = 9;
+  world.finish(me);
+  const end = (log) => log.find((m) => m.end);
+  for (let i = 0; i < 200 && !(end(a.log) && end(b.log)); i += 1) await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(end(a.log).total.lines, [{ name: 'tag', count: 1, coins: 10 }, { name: 'match', coins: 25 }, { name: 'win', coins: 75 }]);
+  assert.deepEqual(end(b.log).total.lines, [{ name: 'match', coins: 25 }]);
+  world.closeBook(me, {});
+  await me.saving;
+  assert.equal((await balanced(s.bank, idOf(key))).stats.matches, 1);
   a.ws.close();
   b.ws.close();
   s.close();
@@ -182,8 +309,12 @@ test('what costs coins is fair', () => {
   assert.ok(free.length >= 12);
   assert.ok(Math.max(...Object.keys(PRICES.weapon).map(power)) <= Math.max(...free.map(power)));
   assert.deepEqual(cleanLoadout(['saturn'], []), ['pulse', 'ripper', 'longshot']);
-  assert.deepEqual([cleanFinish('royal'), cleanOutfit('king'), cleanOutfit('king', ['outfit:king'])], ['bone', 'unit', 'king']);
+  assert.deepEqual([cleanFinish('royal'), cleanOutfit('glitch'), cleanOutfit('glitch', ['outfit:glitch'])], ['bone', 'astro', 'glitch']);
   assert.equal(owns(['weapon:zzz'], 'weapon', 'zzz'), false);
-  for (const [kind, list] of Object.entries(PRICES)) for (const [id, price] of Object.entries(list)) assert.ok(priceOf(kind, id) === price && price >= 250 && price <= 1500, `${kind}:${id}`);
+  for (const [kind, list] of Object.entries(PRICES)) for (const [id, price] of Object.entries(list)) assert.ok(priceOf(kind, id) === price && price >= 200 && price <= 3000, `${kind}:${id}`);
+  for (const [id, price] of Object.entries(PRICES.outfit)) assert.ok(OUTFITS[id] && ((price >= 600 && price <= 900) || (price >= 1200 && price <= 1800) || (price >= 2000 && price <= 3000)), id);
+  for (const price of Object.values(PRICES.skin)) assert.ok(price >= 200 && price <= 1000);
+  assert.equal(Object.keys(OUTFITS).filter((id) => priceOf('outfit', id) === 0).length, 1);
+  assert.deepEqual(Object.values(PACKS).map((p) => [p.coins, p.cents]), [[500, 199], [1400, 499], [3200, 999], [7000, 1999]]);
   assert.equal(cleanKey('nope'), null);
 });

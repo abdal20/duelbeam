@@ -13,6 +13,8 @@
 		504EC3081FED79650016851F /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 504EC3071FED79650016851F /* AppDelegate.swift */; };
 		BD0000000000000000000021 /* MainViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000011 /* MainViewController.swift */; };
 		BD0000000000000000000022 /* TrackerPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000012 /* TrackerPlugin.swift */; };
+		BD0000000000000000000025 /* StorePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000015 /* StorePlugin.swift */; };
+		BD0000000000000000000024 /* AccountPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000014 /* AccountPlugin.swift */; };
 		BD0000000000000000000023 /* PersonCamera.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000013 /* PersonCamera.swift */; };
 		504EC30D1FED79650016851F /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30B1FED79650016851F /* Main.storyboard */; };
 		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
@@ -29,6 +31,8 @@
 		504EC3071FED79650016851F /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		BD0000000000000000000011 /* MainViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainViewController.swift; sourceTree = "<group>"; };
 		BD0000000000000000000012 /* TrackerPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackerPlugin.swift; sourceTree = "<group>"; };
+		BD0000000000000000000015 /* StorePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorePlugin.swift; sourceTree = "<group>"; };
+		BD0000000000000000000014 /* AccountPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountPlugin.swift; sourceTree = "<group>"; };
 		BD0000000000000000000013 /* PersonCamera.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonCamera.swift; sourceTree = "<group>"; };
 		504EC30C1FED79650016851F /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/Main.storyboard; sourceTree = "<group>"; };
 		504EC30E1FED79650016851F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -77,6 +81,8 @@
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				BD0000000000000000000011 /* MainViewController.swift */,
 				BD0000000000000000000012 /* TrackerPlugin.swift */,
+				BD0000000000000000000015 /* StorePlugin.swift */,
+				BD0000000000000000000014 /* AccountPlugin.swift */,
 				BD0000000000000000000013 /* PersonCamera.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
@@ -174,6 +180,8 @@
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				BD0000000000000000000021 /* MainViewController.swift in Sources */,
 				BD0000000000000000000022 /* TrackerPlugin.swift in Sources */,
+				BD0000000000000000000025 /* StorePlugin.swift in Sources */,
+				BD0000000000000000000024 /* AccountPlugin.swift in Sources */,
 				BD0000000000000000000023 /* PersonCamera.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 			);

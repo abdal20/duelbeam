@@ -2,7 +2,6 @@ import { THREE, carriedShape } from './scene.js';
 import { SKIN, skinUniforms, setSkin } from './skins.js';
 import { Shape } from './surfaces.js';
 import { FINISHES, MAX_HP } from './rules.js';
-import { dressUp, BACKS } from './outfits.js';
 import { groundAt } from './world-map.js';
 import { styleOf } from './viewmodel.js';
 import { isHero, heroNow, loadHero, heroMaterial, animateHero } from './heroes.js';
@@ -25,7 +24,8 @@ const block = (w, h, d, bevel = 0.02) => new Shape().box({ x: 0, y: -h / 2, z: 0
 const pipe = (top, bottom, h, sides = 14) => new THREE.CylinderGeometry(top, bottom, h, sides);
 const ball = (r, w = 16, h = 12) => new THREE.SphereGeometry(r, w, h);
 
-function buildBody(outfit) {
+/* A plain stand-in. It is only seen for the moment that a character's file is still loading. */
+function buildBody() {
   const shape = new Shape();
   const bones = [];
   const parts = [];
@@ -68,11 +68,10 @@ function buildBody(outfit) {
   add('head', 'dark', block(0.19, 0.1, 0.12, 0.035), place(0, 0.105, -0.082));
   add('head', 'light', block(0.165, 0.032, 0.03, 0.012), place(0, 0.118, -0.137));
   add('head', 'trim', block(0.13, 0.07, 0.09, 0.025), place(0, 0.022, -0.075));
-  const bare = outfit === 'unit';
-  if (bare) add('head', 'shell', block(0.035, 0.05, 0.2, 0.014), place(0, 0.255, 0.02));
+  add('head', 'shell', block(0.035, 0.05, 0.2, 0.014), place(0, 0.255, 0.02));
   for (const s of [-1, 1]) {
     add('head', 'trim', pipe(0.045, 0.045, 0.035, 18), place(s * 0.128, 0.11, 0.012, 1, 1, 1, 0, 0, Math.PI / 2));
-    if (bare) add('head', 'dark', pipe(0.005, 0.007, 0.15, 6), place(s * 0.138, 0.2, 0.03, 1, 1, 1, 0.3));
+    add('head', 'dark', pipe(0.005, 0.007, 0.15, 6), place(s * 0.138, 0.2, 0.03, 1, 1, 1, 0.3));
   }
   for (const [side, s] of [['L', -1], ['R', 1]]) {
     add(`arm${side}`, 'shell', ball(0.1, 18, 14), place(s * 0.02, -0.005, 0, 0.95, 0.95, 1.1));
@@ -102,7 +101,6 @@ function buildBody(outfit) {
     add(`foot${side}`, 'trim', block(0.105, 0.05, 0.09, 0.02), place(0, -0.032, -0.16));
     add(`foot${side}`, 'dark', block(0.122, 0.022, 0.29, 0.008), place(0, -0.062, -0.055));
   }
-  dressUp(outfit, { add, block, pipe, ball, place });
   const geometry = shape.build();
   geometry.deleteAttribute('color');
   geometry.deleteAttribute('lift');
@@ -113,11 +111,8 @@ function buildBody(outfit) {
   return geometry;
 }
 
-const bodies = new Map();
-function bodyOf(outfit) {
-  if (!bodies.has(outfit)) bodies.set(outfit, buildBody(outfit));
-  return bodies.get(outfit);
-}
+let plain;
+const bodyOf = () => (plain ??= buildBody());
 const shadowShape = new THREE.CircleGeometry(0.5, 24).rotateX(-Math.PI / 2);
 const ringShape = new THREE.RingGeometry(0.42, 0.48, 40).rotateX(-Math.PI / 2);
 const bubbleShape = new THREE.IcosahedronGeometry(1, 4);
@@ -250,12 +245,12 @@ export function detailFor(model, far) {
   if (model.mesh.geometry === near ? far > 11 : far < 9.5) model.mesh.geometry = model.mesh.geometry === near ? light : near;
 }
 
-export function makeFighter(finish, outfit = 'unit') {
+export function makeFighter(finish, outfit = 'astro') {
   const look = FINISHES[finish] ?? FINISHES.bone;
   const uniforms = armorUniforms(look);
   const bones = Object.fromEntries([...BONES, ...MORE].map((name) => [name, new THREE.Bone()]));
   const list = BONES.map((name) => bones[name]);
-  const mesh = new THREE.SkinnedMesh(bodyOf(outfit), armorMaterial(uniforms));
+  const mesh = new THREE.SkinnedMesh(bodyOf(), armorMaterial(uniforms));
   mesh.add(...list);
   mesh.bind(new THREE.Skeleton(list, list.map(() => new THREE.Matrix4())), new THREE.Matrix4());
   mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.95, 0), 1.5);
@@ -275,7 +270,7 @@ export function makeFighter(finish, outfit = 'unit') {
   const tag = nameTag();
   group.add(mesh, carry, shadow, ring, bubble, tag);
   const model = {
-    outfit, rig: RIG, back: BACKS[outfit], swing: 0, carry, holding: null, tip: new THREE.Vector3(0, 0, -0.5), reach: 0.12,
+    outfit, rig: RIG, back: undefined, swing: 0, carry, holding: null, tip: new THREE.Vector3(0, 0, -0.5), reach: 0.12,
     group, mesh, bones, uniforms, shadow, ring, bubble, tag, look, phase: Math.random(), vx: 0, vz: 0, spin: 0, land: 0, fall: 0, air: 0, kick: 0, twist: 0, lean: 0, side: 0, planted: [true, true], lift: [0, 0],
     feet: [new THREE.Vector3(-0.13, ANKLE, 0), new THREE.Vector3(0.13, ANKLE, 0)],
   };
@@ -368,7 +363,7 @@ const STANCE = {
   energy: { x: 0.09, y: -0.05, z: -0.36, run: [-0.4, 0.65, 0.25, 0.09] }, toy: { x: 0.1, y: -0.08, z: -0.36, run: [-0.25, 0.5, 0.35, 0.08] },
 };
 /* What a character does while standing around: how often, and which of look, check, hop, wave, shrug. */
-const HABITS = { unit: ['look', 'check'], cadet: ['wave', 'look'], cowboy: ['check', 'look'], knight: ['shrug', 'check'], pumpkin: ['look', 'shrug'], ninja: ['look'], pirate: ['wave', 'check'], astro: ['wave', 'hop'], cat: ['look', 'shrug'], dino: ['hop', 'look'], wizard: ['shrug', 'look'], samurai: ['check'], king: ['wave', 'shrug'], gnash: ['flex', 'look', 'check'], bamboo: ['chew', 'shrug', 'look'], glitch: ['glitch', 'wave', 'heart'] };
+const HABITS = { astro: ['wave', 'hop', 'check'], cat: ['lick', 'shrug', 'look'], dino: ['roar', 'hop', 'look'], gnash: ['flex', 'look', 'check'], bamboo: ['chew', 'shrug', 'look'], glitch: ['glitch', 'wave', 'heart'] };
 const BACK = new THREE.Vector3(0, 0, 1);
 const KNEE = new THREE.Vector3(0, 0.1, -1);
 const ease = (rate, dt) => 1 - Math.exp(-rate * dt);
@@ -425,7 +420,7 @@ export function poseFighter(model, map, { x, y, z, yaw, pitch }, time, dt, id, e
 
   const calm = speed < 0.3 && !flying && model.quiet > 2.5 && !model.reload ? 1 : 0;
   model.idle = calm ? (model.idle ?? 0) + dt : 0;
-  const habits = HABITS[model.outfit] ?? HABITS.unit;
+  const habits = HABITS[model.outfit] ?? HABITS.astro;
   const turnTime = 6.5 + (id % 4);
   const turnNo = Math.floor(model.idle / turnTime);
   const into = turnNo > 0 ? (model.idle % turnTime) / 2.4 : 1;
@@ -487,7 +482,7 @@ export function poseFighter(model, map, { x, y, z, yaw, pitch }, time, dt, id, e
   bones.chest.quaternion.setFromEuler(euler.set(pitch * 0.4 - model.lean + model.kick * 0.09 - model.land * 0.25, -0.16 + model.twist * 0.18, model.side, 'YXZ'));
   euler.order = 'XYZ';
   bones.head.position.set(0, rig.neck, -0.005).applyQuaternion(bones.chest.quaternion).add(chest);
-  bones.head.quaternion.setFromEuler(euler.set(pitch * 0.85 - model.lean * 0.3 + (model.reload ? 0.28 : 0) * -1 + (act === 'check' ? -act1 * 0.35 : 0) + (act === 'chew' ? act3 * 0.07 : 0), act === 'glitch' ? act3 * 0.22 : act === 'flex' ? act1 * 0.55 : act === 'look' ? Math.sin(into * Math.PI * 2) * 0.85 : 0, model.side * 0.3 + (act === 'shrug' ? act3 * 0.16 : 0) + (act === 'chew' ? act1 * 0.14 : act === 'heart' ? act1 * 0.2 : act === 'glitch' ? act1 * 0.12 : 0)));
+  bones.head.quaternion.setFromEuler(euler.set(pitch * 0.85 - model.lean * 0.3 + (model.reload ? 0.28 : 0) * -1 + (act === 'check' ? -act1 * 0.35 : 0) + (act === 'chew' ? act3 * 0.07 : act === 'lick' ? act3 * 0.13 - act1 * 0.16 : act === 'roar' ? act1 * 0.34 + act3 * 0.05 : 0), act === 'glitch' || act === 'roar' ? act3 * 0.22 : act === 'lick' ? act1 * 0.24 : act === 'flex' ? act1 * 0.55 : act === 'look' ? Math.sin(into * Math.PI * 2) * 0.85 : 0, model.side * 0.3 + (act === 'shrug' ? act3 * 0.16 : 0) + (act === 'chew' ? act1 * 0.14 : act === 'heart' || act === 'lick' ? act1 * 0.22 : act === 'glitch' ? act1 * 0.12 : 0)));
 
   let pull = 0;
   let sway = 0;
@@ -536,16 +531,18 @@ export function poseFighter(model, map, { x, y, z, yaw, pitch }, time, dt, id, e
     }
     if (!i && act === 'wave') hand.lerp(V[2].set(-0.34 + act3 * 0.1, 0.62, -0.16).add(hips), Math.min(1, act1 * 1.8));
     if (!i && act === 'shrug') hand.lerp(V[2].set(-0.36, 0.2 + act3 * 0.05, -0.24).add(hips), Math.min(1, act1 * 1.6));
+    if (!i && act === 'lick') hand.lerp(V[2].set(-0.13, 0.6 + act3 * 0.035, -0.23).add(hips), Math.min(1, act1 * 1.8));
+    if (!i && act === 'roar') hand.lerp(V[2].set(-0.4, 0.5 + act3 * 0.03, -0.26).add(hips), Math.min(1, act1 * 1.8));
     const pole = V[11].set(sign * 0.75, -1, 0.35);
     if (model.hero) {
       /* The grip point is where the closed fingers meet. The wrist sits behind it. */
       const two = !i && SMALL.includes(model.style) && !model.reload;
-      const free = i ? 0 : act === 'wave' ? Math.min(1, act1 * 1.8) : act === 'shrug' || act === 'flex' || act === 'heart' ? Math.min(1, act1 * 1.6) : model.reload && r < 0.62 ? busy : 0;
+      const free = i ? 0 : ['wave', 'lick', 'roar'].includes(act) ? Math.min(1, act1 * 1.8) : act === 'shrug' || act === 'flex' || act === 'heart' ? Math.min(1, act1 * 1.6) : model.reload && r < 0.62 ? busy : 0;
       palm.copy(tilt).multiply(i ? GRIP.R : two ? GRIP.both : GRIP.L);
       if (!i && act === 'flex') { hand.lerp(V[2].set(-0.5, 0.66, -0.02 + act3 * 0.02).add(hips), Math.min(1, act1 * 1.6)); pole.set(-1, -0.25 - (1 - act1) * 0.75, 0.1); }
       if (!i && act === 'heart') hand.lerp(V[2].set(-0.1, 0.36, -0.3).add(hips), Math.min(1, act1 * 1.6));
       if (free > 0) {
-        euler.set(act === 'wave' ? Math.PI : act === 'flex' ? 2.7 : act === 'shrug' ? 1.5 : 0.9, act === 'wave' ? -1.4 : act === 'shrug' ? -0.9 : 0, act === 'wave' ? act3 * 0.35 : 0, 'YXZ');
+        euler.set(['wave', 'lick', 'roar'].includes(act) ? Math.PI : act === 'flex' ? 2.7 : act === 'shrug' ? 1.5 : 0.9, act === 'wave' || act === 'roar' ? -1.4 : act === 'lick' ? 1.2 : act === 'shrug' ? -0.9 : 0, act === 'wave' ? act3 * 0.35 : 0, 'YXZ');
         relaxed.setFromEuler(euler);
         euler.order = 'XYZ';
         palm.slerp(relaxed, free);

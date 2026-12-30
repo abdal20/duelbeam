@@ -3,7 +3,7 @@ import { createReadStream } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { brotliCompress, constants } from 'node:zlib';
 import { promisify } from 'node:util';
-import { randomBytes, randomInt } from 'node:crypto';
+import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
@@ -14,7 +14,7 @@ import {
 import { World } from './world.js';
 import { MAPS, WORLD_SIZE } from './public/js/world-map.js';
 import { openBank } from './bank.js';
-import { makeShop } from './shop.js';
+import { credentialOf, makeApi, ownPage } from './api.js';
 
 const squeeze = promisify(brotliCompress);
 const SQUEEZED = new Set(['.html', '.css', '.js', '.mjs', '.wasm', '.svg', '.onnx', '.task']);
@@ -53,10 +53,11 @@ const COUNTDOWN_MS = 3500;
 const ROUND_END_MS = 3500;
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 const JITTER_MS = 300;
+const BUNDLE = 'com.abdalqasha.beamduel';
 
 export async function startServer(port = 3000, options = {}) {
   const bank = options.bank ?? await openBank();
-  const shop = makeShop(bank, options.shop);
+  const api = makeApi(bank, options.shop);
   const countdownMs = options.countdownMs ?? COUNTDOWN_MS;
   const roundEndMs = options.roundEndMs ?? ROUND_END_MS;
   const roundMs = options.roundMs ?? ROUND_MS;
@@ -84,7 +85,7 @@ export async function startServer(port = 3000, options = {}) {
       res.writeHead(400).end();
       return undefined;
     }
-    if (path.startsWith('/api/')) return shop.answer(req, res, path);
+    if (path.startsWith('/api/')) return api.answer(req, res, path);
     if (path === '/') path = '/index.html';
     const [prefix, dir] = MOUNTS.find(([p]) => path.startsWith(p));
     const file = normalize(join(dir, path.slice(prefix.length)));
@@ -117,10 +118,33 @@ export async function startServer(port = 3000, options = {}) {
   };
   const broadcast = (room, msg) => room.players.forEach((p) => send(p, msg));
 
-  const reward = (p, amount, why, xp = 0) => {
+  /* Passes what happened in a match to the bank, one thing at a time, and tells the player what it paid.
+     At the end of a match the player gets the whole list: tags first, then the match, a win and new levels. */
+  const report = (p, event) => {
     if (!p.purse) return;
-    bank.earn(p.purse, amount, xp).then((wallet) => {
-      if (wallet) send(p, { t: 'coins', add: wallet.extra, coins: wallet.coins, xp: wallet.xp, gained: xp, why, full: wallet.earned >= EARN.dailyCap });
+    p.paid ??= { tag: [0, 0], bot: [0, 0], level: [0, 0], xp: 0 };
+    const { paid } = p;
+    if (event.t === 'end') p.paid = null;
+    p.saving = (p.saving ?? Promise.resolve()).then(() => bank.play(p.purse, event)).then((done) => {
+      if (!done) return;
+      const { value, wallet } = done;
+      const levels = value.levels * EARN.level;
+      paid.xp += value.xp;
+      paid.level[0] += value.levels;
+      paid.level[1] += levels;
+      if (event.t === 'tag') {
+        const line = paid[event.bot ? 'bot' : 'tag'];
+        line[0] += 1;
+        line[1] += value.add;
+      }
+      const base = { t: 'coins', add: value.add + levels, coins: wallet.coins, xp: wallet.xp, gained: value.xp, levels: value.levels, done: value.done, full: value.full };
+      if (event.t === 'tag') send(p, base);
+      else if (!event.left) {
+        send(p, { ...base, end: true, total: { xp: paid.xp, lines: [
+          ...(paid.tag[0] ? [{ name: 'tag', count: paid.tag[0], coins: paid.tag[1] }] : []), ...(paid.bot[0] ? [{ name: 'bot', count: paid.bot[0], coins: paid.bot[1] }] : []),
+          ...value.lines, ...(paid.level[0] ? [{ name: 'level', count: paid.level[0], coins: paid.level[1] }] : []),
+        ] } });
+      }
     }).catch((error) => console.error('Coins were not saved:', error.message));
   };
 
@@ -166,7 +190,11 @@ export async function startServer(port = 3000, options = {}) {
     room.winner = winner?.id ?? null;
     if (winner && winner.score >= WINS_NEEDED) {
       setPhase(room, 'matchEnd');
-      if (Date.now() - room.startedAt > (options.fairMatchMs ?? 25000)) room.players.forEach((p) => reward(p, p === winner ? EARN.matchWin : EARN.matchPlayed, p === winner ? 'You won the duel' : 'You finished the duel', p === winner ? XP.duelWin : XP.duelPlayed));
+      if (Date.now() - room.startedAt > (options.fairMatchMs ?? 45000)) {
+        const match = randomUUID();
+        const twice = room.players[0].purse && room.players[0].purse === room.players[1].purse;
+        room.players.forEach((p) => report(p, { t: 'end', duel: true, room: true, real: 1, fair: !twice, match, win: p === winner, xp: p === winner ? XP.duelWin : XP.duelPlayed }));
+      }
     } else {
       setPhase(room, 'roundEnd', roundEndMs, () => {
         room.round += 1;
@@ -231,7 +259,7 @@ export async function startServer(port = 3000, options = {}) {
   };
 
   const openWorld = (online, map, room = null) => {
-    const world = new World(newCode(), { ...options.world, online, map, room, reward, onEmpty: (w) => worlds.delete(w.code) });
+    const world = new World(newCode(), { ...options.world, online, map, room, report, onEmpty: (w) => worlds.delete(w.code) });
     worlds.set(world.code, world);
     return world;
   };
@@ -402,8 +430,10 @@ export async function startServer(port = 3000, options = {}) {
   };
 
   const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload: 1024 });
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
     ws.alive = true;
+    /* On the website the account comes from the cookie. The app sends it with its first message. */
+    ws.pass = ownPage(req) ? credentialOf(req)[0] : null;
     ws.on('pong', () => { ws.alive = true; });
     ws.on('error', () => {});
     ws.spent = 0;
@@ -424,13 +454,14 @@ export async function startServer(port = 3000, options = {}) {
         if (ws.waiting.length < 40) ws.waiting.push(msg);
         return undefined;
       }
-      if (typeof msg.wallet !== 'string' || ws.purse || ws.asked) {
+      const pass = typeof msg.wallet === 'string' ? msg.wallet : ws.pass;
+      if (!pass || ws.purse || ws.asked || ['look', 'rooms'].includes(msg.t)) {
         handle(ws, msg);
         return undefined;
       }
       ws.asked = true;
       ws.waiting = [msg];
-      bank.open(msg.wallet).then((wallet) => { ws.purse = wallet?.id ?? null; ws.xp = wallet?.xp ?? 0; }).catch((error) => console.error('Wallet did not open:', error.message)).finally(() => {
+      bank.open(pass).then((wallet) => { ws.purse = wallet?.id ?? null; ws.xp = wallet?.xp ?? 0; }).catch((error) => console.error('Wallet did not open:', error.message)).finally(() => {
         const { waiting } = ws;
         ws.waiting = null;
         if (ws.readyState === 1) waiting.forEach((m) => handle(ws, m));
@@ -461,7 +492,7 @@ export async function startServer(port = 3000, options = {}) {
       rooms,
       worlds,
       close: () => {
-        shop.close();
+        api.close();
         clearInterval(heartbeat);
         wss.clients.forEach((ws) => ws.terminate());
         worlds.forEach((world) => world.close());
@@ -479,10 +510,18 @@ export async function startServer(port = 3000, options = {}) {
 }
 
 export async function fromSettings({ env } = process) {
-  const bank = await openBank({ url: env.DATABASE_URL, file: join(ROOT, 'data/wallets.json') });
+  const bank = await openBank({ url: env.DATABASE_URL, ca: env.DATABASE_CA, file: join(ROOT, 'data/wallets.json') });
   if (!bank.safe) console.log('No DATABASE_URL, so coins are only kept in data/wallets.json on this computer.');
   if (/_live_/.test(env.STRIPE_SECRET_KEY ?? '') && !bank.safe) console.log('Real sales stay off until DATABASE_URL is set.');
-  return { bank, shop: { stripeKey: env.STRIPE_SECRET_KEY, hookSecret: env.STRIPE_WEBHOOK_SECRET, address: env.PUBLIC_URL ?? env.RENDER_EXTERNAL_URL } };
+  /* Nobody should link a sign-in to a player that disappears with the next restart. */
+  const keeps = bank.safe || !env.RENDER;
+  const auth = !keeps ? {} : {
+    url: env.SUPABASE_URL, key: env.SUPABASE_PUBLISHABLE_KEY, secret: env.SUPABASE_SECRET_KEY,
+    apple: { team: env.APPLE_TEAM_ID, keyId: env.APPLE_KEY_ID, privateKey: env.APPLE_PRIVATE_KEY, bundle: BUNDLE },
+  };
+  if (!keeps) console.log('Signing in stays off until DATABASE_URL is set.');
+  else if (!(auth.url && auth.key && auth.secret)) console.log('Supabase is not set up, so everyone plays as a guest. README.md explains how to turn on Apple, Google and email.');
+  return { bank, shop: { stripeKey: env.STRIPE_SECRET_KEY, hookSecret: env.STRIPE_WEBHOOK_SECRET, address: env.PUBLIC_URL ?? env.RENDER_EXTERNAL_URL, proxy: !!env.RENDER, appStore: env.APPLE_STORE === 'on' && bank.safe, bundle: BUNDLE, auth } };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

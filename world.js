@@ -1,7 +1,7 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { ICE_HP, ICE_BACK } from './public/js/frost-map.js';
 import {
-  WEAPONS, FINISHES, MAX_HP, SHIELD_HP, OVER_MS, CHILL_MS, CHILL_SLOW, damageFor, fullAmmo, cleanLoadout, cleanFinish, cleanOutfit, OUTFITS, EARN, XP, cleanRoom, roomLoadout, kindOf,
+  WEAPONS, FINISHES, MAX_HP, SHIELD_HP, OVER_MS, CHILL_MS, CHILL_SLOW, damageFor, fullAmmo, cleanLoadout, cleanFinish, cleanOutfit, OUTFITS, XP, cleanRoom, roomLoadout, kindOf,
 } from './public/js/rules.js';
 import {
   MAPS, EYE, SPEED, LANE_BOOST, JUMP, WORLD_GOAL, WORLD_SIZE, cleanMap, settle, glide, groundAt, padAt, laneAt, castShot, canSee, aimFrom, openPath,
@@ -19,15 +19,20 @@ const START_MS = 5000;
 const INTRO_MS = 5000;
 const GATHER_MS = 12000;
 const SKILL = { easy: { wobble: 1.7, slow: 1.5, react: 1.7, pace: 0.85 }, normal: { wobble: 1, slow: 1, react: 1, pace: 1 }, hard: { wobble: 0.5, slow: 0.72, react: 0.5, pace: 1.12 } };
+/* Someone who hasn't moved or fired for this long is away. A match has to be played for a while before it pays. */
+const AWAY_MS = 20000;
+const FAIR_MS = 45000;
 const freshStats = () => ({ shots: 0, hits: 0, heads: 0, outs: 0, damage: 0, streak: 0, best: 0, bombs: 0 });
+const freshPlay = () => ({ activeAt: Date.now(), playedMs: 0, pickups: 0, told: false });
 
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
 const round = (v, n = 100) => Math.round(v * n) / n;
 const turn = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
 
 export class World {
-  constructor(code, { online = false, bots = true, map = 'arena', respawnMs = 3000, restMs = 9000, goal = WORLD_GOAL, room = null, introMs = INTRO_MS, startMs = START_MS, gatherMs = GATHER_MS, reward = () => {}, onEmpty = () => {} } = {}) {
-    Object.assign(this, { code, online, bots, respawnMs, restMs, goal, reward, onEmpty, introMs, startMs, gatherMs });
+  constructor(code, { online = false, bots = true, map = 'arena', respawnMs = 3000, restMs = 9000, goal = WORLD_GOAL, room = null, introMs = INTRO_MS, startMs = START_MS, gatherMs = GATHER_MS, report = () => {}, fairMs = FAIR_MS, onEmpty = () => {} } = {}) {
+    Object.assign(this, { code, online, bots, respawnMs, restMs, goal, report, fairMs, onEmpty, introMs, startMs, gatherMs });
+    this.match = randomUUID();
     this.room = null;
     this.host = null;
     this.skill = SKILL.normal;
@@ -149,9 +154,10 @@ export class World {
     this.votes.clear();
     this.setMap(this.room.map);
     this.phase = 'intro';
+    this.match = randomUUID();
     this.balance();
     this.members.forEach((m) => {
-      Object.assign(m, { tags: 0, charge: 0, ready: false, stats: freshStats() });
+      Object.assign(m, { tags: 0, charge: 0, ready: false, stats: freshStats(), ...freshPlay() });
       if (!m.bot) m.loadout = roomLoadout(m.owned, this.room.weapons);
       this.spawn(m);
     });
@@ -191,8 +197,8 @@ export class World {
     const member = {
       id: this.nextId, ws, bot, token: bot ? null : randomBytes(16).toString('hex'), name: hidden || bot ? this.callsign() : name, typed: name, level,
       owned: arms, loadout: bot || !this.room ? arms : roomLoadout(arms, this.room.weapons), stats: freshStats(), finish: bot ? pick(Object.keys(FINISHES)) : cleanFinish(finish, owned),
-      outfit: bot ? pick(Math.random() < 0.5 ? ['gnash', 'bamboo', 'glitch'] : Object.keys(OUTFITS)) : cleanOutfit(outfit, owned), purse,
-      tags: 0, charge: 0, seq: 0, x: 0, z: 0, y: 0, vy: 0, yaw: 0, pitch: 0, past: [],
+      outfit: bot ? pick(Object.keys(OUTFITS)) : cleanOutfit(outfit, owned), purse,
+      tags: 0, charge: 0, seq: 0, x: 0, z: 0, y: 0, vy: 0, yaw: 0, pitch: 0, past: [], ...freshPlay(),
     };
     this.nextId += 1;
     if (hidden && !bot) member.alias = member.name;
@@ -255,6 +261,7 @@ export class World {
 
   remove(member) {
     clearTimeout(member.grace);
+    if (this.phase === 'live') this.closeBook(member, { left: true });
     this.members = this.members.filter((m) => m !== member);
     this.votes.delete(member.id);
     if (!this.people.length) {
@@ -264,6 +271,7 @@ export class World {
     }
     if (this.host === member.id) this.host = this.people.find((m) => m.ws)?.id ?? this.people[0].id;
     if (this.room && this.phase !== 'lobby' && this.people.length < this.least) {
+      if (this.phase === 'live') this.people.forEach((m) => this.closeBook(m, { left: true }));
       this.toLobby();
       return;
     }
@@ -281,6 +289,15 @@ export class World {
     clearTimeout(this.restTimer);
     clearTimeout(this.startTimer);
     this.members.forEach((m) => clearTimeout(m.grace));
+  }
+
+  /* Reports how someone's match went, once. */
+  closeBook(m, more) {
+    if (m.bot || m.told || !m.stats) return;
+    m.told = true;
+    const real = this.people.filter((o) => o !== m && o.purse !== m.purse && o.playedMs >= this.fairMs / 2).length;
+    const fair = m.playedMs >= this.fairMs && (m.tags > 0 || m.stats.shots >= 5);
+    this.report(m, { t: 'end', match: this.match, room: !this.online, map: this.map.id, real, fair, win: false, pickups: m.pickups, stats: { ...m.stats, tags: m.tags }, xp: XP.played, ...more });
   }
 
   balance() {
@@ -414,6 +431,7 @@ export class World {
       this.send(member, { t: 'place', x: member.x, z: member.z, h: member.y, seq: member.seq });
       return;
     }
+    if (step > 0.02) member.activeAt = now;
     if (grounded) Object.assign(member, { airAt: now, base: h });
     member.budget -= step;
     Object.assign(member, { x: sx, z: sz, y: h });
@@ -446,6 +464,7 @@ export class World {
   }
 
   fire(shooter, msg) {
+    shooter.activeAt = Date.now();
     const id = msg.w;
     if (!shooter.loadout.includes(id) || !Number.isFinite(msg.y) || !Number.isFinite(msg.p)) return;
     const weapon = WEAPONS[id];
@@ -528,7 +547,7 @@ export class World {
       shooter.stats.streak += 1;
       shooter.stats.best = Math.max(shooter.stats.best, shooter.stats.streak);
       if (id === 'bomb') shooter.stats.bombs += 1;
-      this.reward(shooter, target.bot ? EARN.botTag : EARN.tag, null, target.bot ? XP.botTag : XP.tag);
+      if (!shooter.bot) this.report(shooter, { t: 'tag', match: this.match, room: !this.online, bot: target.bot, foe: target.purse, idle: !target.bot && now - target.activeAt > AWAY_MS, kind: id === 'bomb' ? 'bombs' : kindOf(id), xp: target.bot ? XP.botTag : XP.tag });
     }
     this.tell({ t: 'tagged', by: shooter.id, who: target.id, w: id, row: self ? 0 : shooter.stats.streak, back: this.respawnMs });
     this.roster();
@@ -617,7 +636,7 @@ export class World {
       list: [...this.members].sort((a, b) => b.tags - a.tags || a.stats.outs - b.stats.outs).map((m) => ({ id: m.id, name: m.name, bot: m.bot, tags: m.tags, ...m.stats, streak: undefined })),
     };
     this.tell(this.result);
-    this.people.filter((m) => m === winner || m.tags >= 3).forEach((m) => this.reward(m, m === winner ? EARN.roundWin : EARN.roundPlayed, m === winner ? 'You won the round' : 'Round finished', m === winner ? XP.win : XP.played));
+    this.people.forEach((m) => this.closeBook(m, m === winner ? { win: true, xp: XP.win } : {}));
     this.restTimer = setTimeout(() => {
       if (this.room) {
         const ids = Object.keys(MAPS);
@@ -627,7 +646,8 @@ export class World {
         return;
       }
       this.phase = 'live';
-      this.members.forEach((m) => { m.tags = 0; m.charge = 0; m.stats = freshStats(); });
+      this.members.forEach((m) => { m.tags = 0; m.charge = 0; Object.assign(m, { stats: freshStats(), ...freshPlay() }); });
+      this.match = randomUUID();
       if (this.online) {
         const ids = Object.keys(MAPS);
         this.setMap(this.chosen() ?? ids[(ids.indexOf(this.map.id) + 1) % ids.length]);
@@ -719,6 +739,7 @@ export class World {
       if (m.deadUntil && now >= m.deadUntil && this.phase === 'live') this.spawn(m);
       if (m.bot && !m.deadUntil && this.phase === 'live') this.think(m, dt, now);
       if (!m.deadUntil && this.phase === 'live') this.warp(m, now);
+      if (this.phase === 'live' && !m.bot && m.ws && now - m.activeAt < AWAY_MS) m.playedMs += dt * 1000;
       m.past.push({ t: now, x: m.x, z: m.z, y: m.y });
       if (m.past.length > 12) m.past.shift();
     }
@@ -741,6 +762,7 @@ export class World {
       else if (p.kind === 'shield') taker.shield = SHIELD_HP;
       else if (p.kind === 'charge') taker.charge = Math.min(100, taker.charge + 50);
       else Object.assign(taker, { hp: MAX_HP, shield: SHIELD_HP, charge: 100, bombs: BOMB.max });
+      taker.pickups += 1;
       p.backAt = now + (p.kind === 'mega' ? 40000 : 15000);
       this.tell({ t: 'pickup', id: p.id, on: false, by: taker.id });
     }

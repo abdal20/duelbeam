@@ -15,20 +15,21 @@ To run it on this computer only, use `npm start` and open http://localhost:3000.
 
 To keep the game online, put this folder on any host that runs Node and supports WebSockets. The start command is `npm start`, and the server reads the `PORT` variable. Run a single instance, because the rooms are kept in memory.
 
-## Coins and the shop
+## Accounts, coins and the shop
 
-Players win coins by playing and spend them on weapons, skins and players. On the website they can also buy coins with Stripe. Prices and rewards are all in `public/js/rules.js`.
+Everyone can play as a guest. The game server keeps each player's coins, items, level, results and rewards, and it is the only one that can change them. `SETUP.md` explains step by step how to turn on the database, Apple, Google, email, Stripe and the App Store.
 
-Set these on the host (on Render: your service, then Environment):
+Until those are set up, that part stays off and says so. Guests always work.
 
-- `DATABASE_URL`: a Postgres address. Without it, coins disappear when the server restarts. Render's free Postgres is deleted after a while, so use a database that stays.
-- `STRIPE_SECRET_KEY`: the key that starts with `sk_test_` while testing, and `sk_live_` when you sell for real. Never put it in the code or in a chat.
-- `STRIPE_WEBHOOK_SECRET`: starts with `whsec_`. In Stripe, add a webhook to `https://your-address/api/stripe` with these events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `charge.refunded`, `charge.dispute.created`.
+- `public/js/rules.js`: prices, rewards, daily limits and challenges, used by the server and the game
+- `bank.js`: the database, its migrations, sessions, and the ledger that explains every coin
+- `economy.js`: what players earn, daily rewards, challenges, level-ups and coins paid back
+- `accounts.js`, `identity.js`: signing in, linking, profiles and deleting accounts
+- `shop.js`: Stripe and App Store purchases
+- `api.js`: the web addresses, cookies and limits
+- `public/js/account.js`, `rewards.js`, `fx.js`, `wallet.js`: the same things on the screen
 
-With a live key, nothing is sold until all three are set. Coins can't be bought inside the iPhone app; see `APP-STORE.md`.
-
-- `bank.js`: wallets, prices paid, daily limits
-- `shop.js`: the shop's web addresses and Stripe
+To run the tests on a real Postgres instead of in memory: `TEST_DATABASE_URL=postgres://... npm test`. Use an empty test database.
 
 ## iPhone app
 

@@ -11,6 +11,10 @@
 <script type="importmap">{"imports":{"three":"/vendor/three/three.module.js","three/addons/":"/vendor/addons/"}}</script>
 </head>
 <body data-screen="home">
+<script>
+/* New players see the first screen right away, before the game has loaded. */
+try { if (!['known', 'wallet'].some((k) => localStorage.getItem('beamduel-' + k)) && localStorage.getItem('beamduel-guest') !== 'yes') document.body.dataset.screen = 'welcome'; } catch (e) { document.body.dataset.screen = 'welcome'; }
+</script>
 <video id="camera" playsinline muted autoplay></video>
 <div id="tint"></div>
 <canvas id="overlay"></canvas>
@@ -20,6 +24,19 @@
 <div id="boost"></div>
 <div id="blind"></div>
 
+<section id="welcome" class="screen">
+  <div class="art" aria-hidden="true"><i class="far"></i><i class="beams"></i><i class="cast"></i></div>
+  <h1><span>Beam</span><span>Duel</span></h1>
+  <div class="gate">
+    <p class="pitch">Laser tag with a shark, a panda and a very rude cat.</p>
+    <p class="note" id="gateNote" role="status"></p>
+    <button class="go" id="asGuest" type="button" data-icon="play"><b>Play as guest</b><small>Start right now. Save your progress later.</small></button>
+    <p class="or"><span>or keep your progress on every device</span></p>
+    <div class="ways" id="gateWays"></div>
+    <p class="fine">Your data is only used to run the game. <a href="/privacy.html">Privacy</a></p>
+  </div>
+</section>
+
 <section id="home" class="screen">
   <header class="topbar">
     <h1><span>Beam</span><span>Duel</span></h1>
@@ -27,7 +44,7 @@
     <button id="settingsOpen" class="square" type="button" data-icon="gear" aria-label="Settings"></button>
   </header>
   <div class="card id-card">
-    <span id="rank" class="rank">1</span>
+    <button id="profileOpen" type="button" aria-label="Open your profile"><canvas width="128" height="128"></canvas><span id="rank" class="rank">1</span></button>
     <div>
       <input id="name" aria-label="Your name" placeholder="Your name" maxlength="14" enterkeyhint="done" autocomplete="off" spellcheck="false">
       <div class="xp"><i id="xpBar"></i></div>
@@ -37,6 +54,7 @@
   <nav class="menu">
     <p class="note" id="homeNote" role="status"></p>
     <button class="go" id="playOpen" type="button" data-icon="play"><b>Play</b><small>Online, bots or private room</small></button>
+    <button id="rewardsOpen" type="button" data-icon="gift"><b>Rewards</b><span id="rewardsText"></span></button>
     <div class="tiles">
       <button id="create" type="button" data-icon="duel"><b>AR duel</b><small>One friend, same room</small></button>
       <button id="solo" type="button" data-icon="drone"><b>Training</b><small>Drones around you</small></button>
@@ -101,28 +119,48 @@
   <div class="foot"><small>Loading</small><h2></h2><p class="about"></p><div class="steps"><i></i></div><p class="note"></p><p class="tip"></p></div>
 </section>
 
+<section id="profile" class="screen">
+  <header class="bar-top"><button class="square" id="profileClose" type="button" data-icon="back" aria-label="Back"></button><h2>Profile</h2><span class="balance" id="profileCoins"><i class="coin"></i><b></b></span></header>
+  <div class="scroll">
+    <div class="hero-card">
+      <canvas id="portrait" width="420" height="420" aria-hidden="true"></canvas>
+      <div>
+        <div class="line"><button id="nameEdit" type="button"><h3 id="profileName"></h3><i data-icon="pen"></i></button></div>
+        <button id="playerId" type="button" data-icon="copy"><span></span></button>
+        <p class="fine" id="since"></p>
+        <div class="level"><span class="rank" id="profileRank"></span><div><b id="profileLevel"></b><div class="xp"><i id="profileBar"></i></div><small id="profileXp"></small></div></div>
+      </div>
+    </div>
+    <div class="card save" id="saveCard" hidden><div><h3>You’re playing as a guest</h3><p class="fine">Add a sign-in so your coins and characters are safe if you lose this device.</p></div><div class="ways" id="saveWays"></div></div>
+    <div class="tabs" id="profileTabs" role="tablist"><button type="button" role="tab" data-tab="stats">Stats</button><button type="button" role="tab" data-tab="owned">Collection</button><button type="button" role="tab" data-tab="history">History</button><button type="button" role="tab" data-tab="account">Account</button></div>
+    <p class="note" id="profileNote" role="status"></p>
+    <div id="profileBody"></div>
+  </div>
+</section>
+
+<section id="rewards" class="screen">
+  <header class="bar-top"><button class="square" id="rewardsClose" type="button" data-icon="back" aria-label="Back"></button><h2>Rewards</h2><span class="balance" id="rewardsCoins"><i class="coin"></i><b></b></span></header>
+  <div class="scroll">
+    <p class="note" id="rewardsNote" role="status"></p>
+    <div class="card daily"><div class="line"><h3>Daily reward</h3><span id="streak" class="fine"></span></div><div id="week" class="week"></div><button class="go" id="bonus" type="button" data-icon="gift"><b></b></button></div>
+    <div class="quests"><div><div class="line"><h3>Today</h3><span class="fine" id="dailyEnds"></span></div><ul id="dailyTasks" class="tasks"></ul></div>
+    <div><div class="line"><h3>This week</h3><span class="fine" id="weeklyEnds"></span></div><ul id="weeklyTasks" class="tasks"></ul></div></div>
+    <details><summary>How to earn coins</summary><ul class="earn" id="earnList"></ul></details>
+  </div>
+</section>
+
 <section id="shop" class="screen">
-  <header class="bar-top"><button class="square" id="shopClose" type="button" data-icon="back" aria-label="Back"></button><h2>Shop</h2><span id="balance" class="balance"><i class="coin"></i><b></b></span></header>
+  <header class="bar-top"><button class="square" id="shopClose" type="button" data-icon="back" aria-label="Back"></button><h2>Coin shop</h2><span id="balance" class="balance"><i class="coin"></i><b></b></span></header>
   <div class="scroll">
     <p class="note" id="shopNote" role="status"></p>
-    <div class="card"><div class="line"><h3>Daily bonus</h3><span id="streak" class="fine"></span></div><div id="week" class="week"></div><button class="go" id="bonus" type="button" data-icon="star"><b></b></button></div>
-    <div class="card" id="buying" hidden>
-      <h3>Buy coins</h3>
-      <label class="tick"><input type="checkbox" id="adult">I’m 18 or older, or my parent said yes to this purchase.</label>
-      <div id="packs"></div>
-      <p class="note" id="testNote">Test mode: no real money moves.</p>
-      <p class="fine">You pay once, by card, on Stripe’s page. Coins only work in Beam Duel and can’t be turned back into money. <a href="/privacy.html#coins">Refunds and privacy</a></p>
-    </div>
+    <div id="packs"></div>
+    <label class="tick" id="adultRow"><input type="checkbox" id="adult">I’m 18 or older, or my parent said yes to this purchase.</label>
+    <p class="note" id="testNote">Test mode: no real money moves.</p>
+    <p class="fine" id="payNote"></p>
     <p class="fine" id="notSelling" hidden>Coins aren’t for sale here yet. You can win them all by playing.</p>
-    <p class="fine">Win coins in the World and in duels: 5 for tagging a player, 2 for a bot, 40 for winning a round, 30 for winning a duel. Up to 400 a day. Things you buy change how you play and look, not how strong you are.</p>
     <p class="note bad" id="savedNote" hidden>Test server: coins and items may disappear when it restarts.</p>
-    <button id="shopArmory" type="button" data-icon="armory">Spend coins in the armory</button>
-    <details>
-      <summary>Move your coins to another phone</summary>
-      <p class="fine">This code is your wallet. Anyone who has it can spend your coins, so don’t share it.</p>
-      <div class="join"><output id="walletCode"></output><button id="copyCode" type="button">Copy</button></div>
-      <form id="useCode" class="join" autocomplete="off"><input id="oldCode" aria-label="Wallet code" placeholder="Code from your old phone" maxlength="30" autocapitalize="characters" spellcheck="false"><button type="submit">Use</button></form>
-    </details>
+    <div class="three two"><button id="shopRewards" type="button" data-icon="gift">Free coins</button><button id="shopArmory" type="button" data-icon="armory">Spend coins</button></div>
+    <button id="shopHistory" type="button" data-icon="list">Your purchases and coins</button>
   </div>
 </section>
 
@@ -196,7 +234,7 @@
 
 <section id="results" class="screen">
   <div class="split">
-    <div><small id="resKind"></small><h2 id="resTitle"></h2><p id="resText"></p><div id="resStats" class="nums"></div><ul id="resBadges" class="badges"></ul><div class="card gain"><span class="rank" id="resRank"></span><div><div class="line"><b id="resXp"></b><span id="resCoins" class="balance"><i class="coin"></i><b></b></span></div><div class="xp"><i id="resBar"></i></div></div></div></div>
+    <div><small id="resKind"></small><h2 id="resTitle"></h2><p id="resText"></p><div id="resStats" class="nums"></div><ul id="resBadges" class="badges"></ul><div class="card gain"><span class="rank" id="resRank"></span><div><div class="line"><b id="resXp"></b><span id="resCoins" class="balance"><i class="coin"></i><b></b></span></div><div class="xp"><i id="resBar"></i></div></div><ul id="resLines" class="lines"></ul></div></div>
     <div><h3>Scoreboard</h3><ol id="resBoard" class="scores"></ol></div>
   </div>
   <div id="resVote" class="vote" hidden><h3>Vote for the next map</h3><div id="voteMaps"></div></div>
@@ -244,7 +282,24 @@
   <div class="sheet"><canvas width="360" height="200"></canvas><h2 id="confirmTitle"></h2><p></p><div class="three two"><button id="confirmNo" type="button">Not now</button><button class="go" id="confirmYes" type="button"><b></b></button></div></div>
 </section>
 
-<section id="unlock" hidden><div class="burst"></div><small></small><h2></h2><canvas width="720" height="400"></canvas><button class="go" type="button" data-icon="check"><b>Equip now</b></button></section>
+<section id="unlock" role="dialog" aria-modal="true" aria-label="Reward" hidden><div class="burst"></div><small></small><h2></h2><canvas width="720" height="400"></canvas><p></p><button class="go" type="button" data-icon="check"><b>Equip now</b></button></section>
+
+<section id="signin" class="over" role="dialog" aria-modal="true" aria-labelledby="signinTitle" hidden>
+  <div class="sheet">
+    <header class="bar-top"><h2 id="signinTitle"></h2><button class="square" id="signinClose" type="button" data-icon="close" aria-label="Close"></button></header>
+    <p id="signinText"></p>
+    <form id="mailForm" autocomplete="on"><input id="mail" type="email" name="email" aria-label="Your email" placeholder="you@example.com" autocomplete="email" inputmode="email" maxlength="254" enterkeyhint="send" autocapitalize="none" spellcheck="false"><button class="go" type="submit" data-icon="next"><b>Send me a code</b></button></form>
+    <form id="codeForm" autocomplete="off"><input id="mailCode" name="code" aria-label="The code from the email" placeholder="000000" autocomplete="one-time-code" inputmode="numeric" maxlength="10" enterkeyhint="go"><button class="go" type="submit" data-icon="check"><b>Continue</b></button><button id="mailAgain" type="button">Send a new code</button></form>
+    <div id="choice" class="players-two"></div>
+    <div class="spinner" aria-hidden="true"><i></i><i></i><i></i></div>
+    <p class="note" id="signinNote" role="status"></p>
+  </div>
+</section>
+
+<section id="ask" class="over" role="alertdialog" aria-modal="true" aria-labelledby="askTitle" hidden>
+  <form class="sheet"><h2 id="askTitle"></h2><p></p><input type="text" autocomplete="off" spellcheck="false" maxlength="30"><p class="note bad" role="status"></p><div class="three two"><button id="askNo" type="button">Cancel</button><button class="go" id="askYes" type="submit"><b></b></button></div></form>
+</section>
+<div id="toast" role="status"></div>
 <script type="module" src="/js/main.js"></script>
 </body>
 </html>

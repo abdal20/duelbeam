@@ -1,6 +1,6 @@
 import {
   WEAPONS, FINISHES, MAX_HP, SHIELD_HP, WINS_NEEDED, LOADOUT_SIZE, OVER_MS, CHILL_MS, CHILL_SLOW,
-  damageFor, fullAmmo, PACKS, EARN, levelOf, xpFor,
+  damageFor, fullAmmo, levelOf, xpFor,
 } from './rules.js';
 import { drawArmor } from './armor.js';
 import { zoneAt } from './hitbox.js';
@@ -18,6 +18,9 @@ import { Wallet } from './wallet.js';
 import { Wardrobe } from './wardrobe.js';
 import { Thumbs } from './thumbs.js';
 import { Armory, css } from './armory.js';
+import { Account } from './account.js';
+import { Rewards } from './rewards.js';
+import { celebrate, count } from './fx.js';
 import { RoomView, rulesForm, roomRows, startRoom, drawQr } from './rooms.js';
 import { MapPicker, MAP_INFO, picture } from './maps.js';
 import { Pad } from './pad.js';
@@ -97,14 +100,21 @@ const tacmap = new TacMap($('tacmap'));
 const roomView = new RoomView({ send: (msg) => net.send(msg), link: (code) => `${server}/?room=${code}`, play });
 const me = {};
 const armory = new Armory({
-  scene, wallet, wardrobe, thumbs, store, play, note, show, openShop,
+  scene, wallet, wardrobe, thumbs, store, play, note, show, celebrate, openShop: () => rewards.openShop(),
   tryOut: (id) => {
     trial = id;
     show('home');
     afterRules(startSolo);
   },
-  onWear: () => { if (mode === 'world') net.send({ t: 'look', loadout: armory.loadout, finish: armory.finish, outfit: armory.outfit }); },
+  onWear: () => {
+    keepLook();
+    if (mode === 'world') net.send({ t: 'look', loadout: armory.loadout, finish: armory.finish, outfit: armory.outfit });
+  },
 });
+const account = new Account({ wallet, thumbs, scene, armory, show, entered, left: signedOut });
+const rewards = new Rewards({ wallet, armory, account, show });
+wallet.typed = () => store.get('name') ?? '';
+wallet.wantsGuest = store.get('guest') === 'yes';
 resetMe();
 
 function resetMe() {
@@ -121,7 +131,7 @@ function note(id, text, bad = false) {
 function show(screenName) {
   document.body.dataset.mode = mode ?? '';
   document.body.dataset.screen = screenName;
-  scene.mode = { home: 'home', shop: 'home', worlds: 'home', room: 'home', loading: 'home', armory: 'armory', play: 'play', results: world?.map ? 'play' : 'home' }[screenName] ?? 'off';
+  scene.mode = { home: 'home', shop: 'home', profile: 'home', rewards: 'home', worlds: 'home', room: 'home', loading: 'home', armory: 'armory', play: 'play', results: world?.map ? 'play' : 'home' }[screenName] ?? 'off';
   if (scene.mode === 'home') wardrobe.show(armory.finish, armory.outfit, armory.loadout[0]);
   if (screenName !== 'play') release();
   if (screenName === 'play') {
@@ -179,8 +189,63 @@ function renderHome() {
   $('rank').textContent = level;
   $('xpBar').style.transform = `scaleX(${(wallet.xp - from) / (to - from)})`;
   $('xpText').textContent = `Level ${level}. ${to - wallet.xp} XP to the next.`;
-  $('purse').lastElementChild.textContent = wallet.ready ? wallet.coins : 'Shop';
-  $('purse').classList.toggle('gift', wallet.ready && wallet.bonusReady);
+  if (wallet.ready) count($('purse').lastElementChild, wallet.coins);
+  else $('purse').lastElementChild.textContent = 'Shop';
+  thumbs.fill($('profileOpen').firstElementChild, 'outfit', armory.outfit, armory.finish);
+  rewards.renderHome();
+}
+
+/* The name, character, weapons and settings travel with the account. What the account knows wins, except on its first visit. */
+let lookTimer;
+function keepLook(soon = 1200) {
+  clearTimeout(lookTimer);
+  lookTimer = setTimeout(() => {
+    if (!wallet.ready) return;
+    const { loadout, finish, outfit } = armory;
+    wallet.call('save', { loadout, finish, outfit, prefs: { ...settings }, ...(store.get('name') && store.get('name') !== wallet.name && { name: store.get('name') }) }).catch(() => {});
+  }, soon);
+}
+function adopt() {
+  if (!wallet.ready) return;
+  const fresh = !wallet.outfit && !wallet.finish && !wallet.loadout;
+  if (wallet.name) {
+    store.set('name', wallet.name);
+    $('name').value = wallet.name;
+  }
+  if (wallet.outfit) store.set('outfit', wallet.outfit);
+  if (wallet.finish) store.set('finish', wallet.finish);
+  if (wallet.loadout) store.set('loadout', wallet.loadout.join(','));
+  for (const [key, value] of Object.entries(wallet.prefs ?? {})) if (key in settings) setSetting(key, value);
+  if (wallet.prefs) applySettings();
+  armory.wearOwned();
+  if (fresh || (!wallet.name && store.get('name'))) keepLook(0);
+}
+/* Someone is in: a guest, a returning player, or null when the account is still on its way. */
+function entered(data, quiet = false) {
+  if (data !== null || quiet) adopt();
+  if (quiet) return;
+  /* A guest who can't be found anymore simply starts again. Someone with a sign-in is asked to use it. */
+  wallet.wantsGuest = data === null || wallet.guest;
+  store.set('guest', wallet.wantsGuest ? 'yes' : 'no');
+  if (document.body.dataset.screen === 'welcome') {
+    show('home');
+    afterWelcome?.();
+    afterWelcome = null;
+  } else if (document.body.dataset.screen === 'home') show('home');
+  if (data !== null) {
+    rewards.notices();
+    rewards.catchUp();
+  }
+}
+let afterWelcome = null;
+function signedOut(text) {
+  store.set('guest', 'no');
+  store.set('name', '');
+  wallet.wantsGuest = false;
+  $('name').value = '';
+  ['outfit', 'finish', 'loadout'].forEach((key) => store.set(key, key === 'loadout' ? 'carbine,pump,pulse' : ''));
+  armory.wearOwned();
+  account.welcome(text);
 }
 async function keepAwake() {
   try {
@@ -266,7 +331,7 @@ async function enterDuel(first) {
   mode = 'duel';
   loadTracker();
   note('homeNote', 'Connecting…');
-  net.open({ ...first, name: $('name').value.trim(), wallet: wallet.key ?? undefined });
+  net.open({ ...first, name: $('name').value.trim(), wallet: wallet.pass });
   return undefined;
 }
 
@@ -313,7 +378,7 @@ async function enterWorld(first) {
   if (!wallet.ready) await Promise.race([wallet.open().catch(() => {}), new Promise((done) => { setTimeout(done, 70000); })]);
   if (mode !== 'world') return undefined;
   const { loadout, finish, outfit } = armory;
-  net.open({ t: 'world', ...first, name: $('name').value.trim(), loadout, finish, outfit, wallet: wallet.key ?? undefined });
+  net.open({ t: 'world', ...first, name: $('name').value.trim(), loadout, finish, outfit, wallet: wallet.pass });
   return undefined;
 }
 
@@ -529,6 +594,7 @@ function showResults(msg) {
   world.quickEnd = !msg.room || msg.quick;
   votes = {};
   myVote = null;
+  $('resLines').replaceChildren();
   $('resVote').hidden = !msg.vote;
   votePicker.show(null, votes);
   $('resNote').textContent = '';
@@ -554,10 +620,12 @@ function renderGains() {
   $('resRank').textContent = level;
   $('resXp').textContent = levelled ? `Level up! +${gained.xp} XP` : `+${gained.xp} XP`;
   $('resCoins').lastElementChild.textContent = `+${gained.coins}`;
+  if (gained.total && !gained.shown) {
+    gained.shown = true;
+    rewards.matchPaid(gained.total, levelled ? level : 0);
+  }
   $('resBar').style.transform = `scaleX(${levelled ? 0 : Math.max(0, (wallet.xp - gained.xp - from) / (to - from))})`;
   requestAnimationFrame(() => requestAnimationFrame(() => { $('resBar').style.transform = `scaleX(${(wallet.xp - from) / (to - from)})`; }));
-  if (levelled && !renderGains.told) play('level');
-  renderGains.told = levelled;
 }
 
 async function startSolo() {
@@ -974,7 +1042,7 @@ function swapTo(slot) {
 
 function onWallet(ownedChanged) {
   const screen = document.body.dataset.screen;
-  if (ownedChanged && ['home', 'armory', 'shop', 'worlds'].includes(screen)) {
+  if (ownedChanged && ['home', 'armory', 'shop', 'worlds', 'profile', 'rewards'].includes(screen)) {
     armory.wearOwned();
     if (screen !== 'armory') {
       armory.close();
@@ -983,112 +1051,27 @@ function onWallet(ownedChanged) {
   }
   if (screen === 'home') renderHome();
   if (screen === 'armory') armory.render();
-  if (screen === 'shop') renderShop();
-}
-
-function renderShop() {
-  $('balance').lastElementChild.textContent = wallet.ready ? wallet.coins : '…';
-  const next = EARN.daily[Math.min(wallet.streak, EARN.daily.length - 1)];
-  $('bonus').disabled = !wallet.ready || !wallet.bonusReady;
-  $('bonus').lastElementChild.textContent = !wallet.ready ? 'Daily bonus' : wallet.bonusReady ? `Collect ${next} coins` : `Tomorrow: ${next} coins`;
-  $('streak').textContent = wallet.streak > 1 ? `${wallet.streak} days in a row` : '';
-  const done = Math.min(EARN.daily.length, wallet.streak);
-  $('week').replaceChildren(...EARN.daily.map((coins, i) => make('span', { className: i < done ? 'done' : i === done && wallet.bonusReady ? 'now' : '', textContent: coins })));
-  $('buying').hidden = !wallet.selling;
-  $('notSelling').hidden = !wallet.ready || wallet.selling;
-  $('testNote').hidden = !(wallet.ready && wallet.selling && wallet.test);
-  $('savedNote').hidden = !wallet.ready || wallet.saved;
-  for (const button of $('packs').children) button.disabled = !$('adult').checked;
-  $('walletCode').textContent = wallet.key ?? '';
-}
-
-function openShop(message = '', bad = false) {
-  armory.close();
-  show('shop');
-  $('adult').checked = false;
-  note('shopNote', message, bad);
-  renderShop();
-  if (!wallet.ready) {
-    if (!message) note('shopNote', 'Opening your wallet. This can take a minute if the server was asleep…');
-    wallet.open().then(() => { if (!message) note('shopNote', ''); }).catch((error) => note('shopNote', error.message, true));
-  }
-}
-
-function buildShop() {
-  for (const [id, pack] of Object.entries(PACKS)) {
-    const extra = Math.round((pack.coins / pack.cents / (PACKS.small.coins / PACKS.small.cents) - 1) * 100);
-    const button = make('button', { type: 'button' }, make('b', { textContent: pack.coins }), make('span', { textContent: extra > 0 ? `${extra}% more per dollar` : pack.name }), make('strong', { textContent: `$${(pack.cents / 100).toFixed(2)}` }));
-    button.onclick = async () => {
-      note('shopNote', 'Opening the payment page…');
-      try {
-        await wallet.checkout(id);
-      } catch (error) {
-        note('shopNote', error.message, true);
-      }
-    };
-    $('packs').append(button);
-  }
-  $('adult').onchange = renderShop;
-  $('purse').onclick = () => { unlockAudio(); openShop(); };
-  $('shopClose').onclick = () => show('home');
-  $('shopArmory').onclick = () => armory.open('home');
-  $('bonus').onclick = async () => {
-    $('bonus').disabled = true;
-    try {
-      const { added } = await wallet.call('bonus');
-      if (added) play('coin');
-      note('shopNote', added ? `${added} coins added.` : 'You already collected today’s bonus.');
-    } catch (error) {
-      note('shopNote', error.message, true);
-      renderShop();
-    }
-  };
-  $('copyCode').onclick = async () => {
-    try {
-      await navigator.clipboard.writeText(wallet.key);
-      note('shopNote', 'Code copied. Keep it somewhere safe and private.');
-    } catch {
-      note('shopNote', 'Copying didn’t work. Write the code down instead.', true);
-    }
-  };
-  $('useCode').onsubmit = async (event) => {
-    event.preventDefault();
-    document.activeElement?.blur();
-    try {
-      await wallet.call('recover', { key: $('oldCode').value });
-      $('oldCode').value = '';
-      note('shopNote', 'Your wallet is back.');
-    } catch (error) {
-      note('shopNote', error.message, true);
-    }
-  };
-}
-
-async function finishPayment(paid) {
-  history.replaceState(null, '', location.pathname);
-  openShop(paid === 'no' ? 'The payment was canceled. Nothing was charged.' : 'Checking your payment…');
-  try {
-    await wallet.open();
-    if (paid === 'no') return;
-    const result = await wallet.settle(paid);
-    if (result.paid) play('coin');
-    note('shopNote', result.paid ? `Thank you. You have ${wallet.coins} coins.` : 'The payment isn’t finished yet. Your coins arrive as soon as it is.', !result.paid);
-  } catch (error) {
-    note('shopNote', `${error.message} If you paid, your coins are safe and will show up here.`, true);
-  }
+  if (screen === 'shop') rewards.renderShop();
+  if (screen === 'rewards') rewards.render();
+  if (screen === 'welcome') account.ways();
 }
 
 function coinsEarned(msg) {
   wallet.take({ coins: msg.coins, xp: msg.xp });
   gained.coins += msg.add;
   gained.xp += msg.gained ?? 0;
-  if (msg.why) play('coin', 0.7);
-  if (document.body.dataset.screen === 'results') renderGains();
-  else if (mode === 'world' && msg.add && !msg.why) feed(`+${msg.add} coins`, true);
-  else if (document.body.dataset.screen === 'end') $('endText').textContent += ` +${msg.add} coins, +${msg.gained ?? 0} XP.`;
+  if (msg.done?.length) rewards.finished(msg.done);
+  if (msg.end) {
+    gained.total = msg.total;
+    if (msg.add) play('coin', 0.7);
+    if (document.body.dataset.screen === 'results') renderGains();
+    else if (document.body.dataset.screen === 'end') $('endText').textContent += ` +${gained.coins} coins, +${gained.xp} XP.`;
+    /* The rest of the account, like challenges, comes fresh from the server. */
+    wallet.open().catch(() => {});
+  } else if (mode === 'world' && msg.add) feed(`+${msg.add} coins`, true);
   if (msg.full && !coinsEarned.told) {
     coinsEarned.told = true;
-    if (mode === 'world') feed('That’s all the coins you can win today');
+    if (mode === 'world') feed('That’s all the coins matches pay today');
   }
 }
 
@@ -1524,7 +1507,10 @@ $('armoryClose').onclick = () => {
   if (armory.from === 'room' && !world) return goHome();
   return show(armory.from);
 };
-$('name').onchange = () => store.set('name', $('name').value.trim());
+$('name').onchange = () => {
+  store.set('name', $('name').value.trim());
+  keepLook(0);
+};
 $('rulesBack').onclick = () => { $('rules').hidden = true; };
 $('rulesOpen').onclick = () => {
   $('rules').hidden = false;
@@ -1728,7 +1714,10 @@ const openSettings = () => {
   $('settings').hidden = false;
 };
 $('settingsOpen').onclick = $('tune').onclick = openSettings;
-$('settingsClose').onclick = () => { $('settings').hidden = true; };
+$('settingsClose').onclick = () => {
+  $('settings').hidden = true;
+  keepLook();
+};
 function editPad() {
   const before = document.body.dataset.mode;
   document.body.classList.add('editing');
@@ -1823,15 +1812,14 @@ document.addEventListener('visibilitychange', async () => {
 });
 
 $('name').value = store.get('name') ?? '';
-buildShop();
 scene.setFinish(armory.finish);
 scene.setOutfit(armory.outfit);
 setWeapon(armory.loadout[0]);
 applySettings();
 resize();
-show('home');
-const room = new URLSearchParams(location.search).get('room');
-if (room && /^[a-z]{4}$/i.test(room)) {
+function openInvite() {
+  const room = new URLSearchParams(location.search).get('room');
+  if (!room || !/^[a-z]{4}$/i.test(room)) return;
   openPlay('code');
   $('code').value = room.toUpperCase();
   if (net.seat?.code === room.toUpperCase()) {
@@ -1858,8 +1846,34 @@ if (room && /^[a-z]{4}$/i.test(room)) {
     note('playNote', 'Your friend is waiting. Tap Join to enter.');
   }
 }
+
+/* Returning players go straight in, and their account opens in the background. New ones see the first screen. */
+const query = new URLSearchParams(location.search);
+async function begin() {
+  const back = query.get('signed');
+  if (wallet.known || wallet.wantsGuest || !server) {
+    show('home');
+    openInvite();
+  } else {
+    afterWelcome = openInvite;
+    account.welcome();
+  }
+  if (!server) return;
+  if (back) history.replaceState(null, '', location.pathname);
+  if (query.get('paid')) return rewards.finishPayment(query.get('paid'));
+  try {
+    const data = await wallet.open();
+    if (back && back !== 'clash') return await account.returned(back);
+    if (data.none) {
+      if (document.body.dataset.screen !== 'welcome' && !mode) signedOut('You were signed out. Sign in again, or play as a guest.');
+    } else entered(data);
+    if (back) await account.returned(back, query.get('flow'));
+    if (!data.none) await wallet.settle();
+  } catch (error) {
+    if (document.body.dataset.screen === 'welcome') account.note('gateNote', error.offline ? 'The server is waking up. You can already play as a guest.' : error.message);
+  }
+  return undefined;
+}
 requestAnimationFrame(frame);
 setTimeout(() => vision.loadTracker().catch(() => {}), 1200);
-const paid = new URLSearchParams(location.search).get('paid');
-if (paid) finishPayment(paid);
-else if (server) wallet.open().then(() => wallet.settle()).catch(() => {});
+begin();

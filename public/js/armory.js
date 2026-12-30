@@ -11,7 +11,8 @@ export const css = (n) => `#${n.toString(16).padStart(6, '0')}`;
 const RARITY = [['Standard', '#9fabb3'], ['Uncommon', '#7fe08a'], ['Rare', '#4db2ff'], ['Epic', '#c58bff'], ['Legendary', '#ffb52e']];
 export function rarityOf(kind, id) {
   const price = PRICES[kind][id] ?? 0;
-  return RARITY[!price ? 0 : price < 400 ? 1 : price < (kind === 'outfit' ? 800 : 600) ? 2 : price < (kind === 'outfit' ? 1100 : 900) ? 3 : 4];
+  if (kind === 'outfit') return !price ? ['Starter', '#9fabb3'] : RARITY[price < 1000 ? 2 : price < 2000 ? 3 : 4];
+  return RARITY[!price ? 0 : price < 400 ? 1 : price < 600 ? 2 : price < 900 ? 3 : 4];
 }
 
 /* The numbers players see are worked out from the same rules the server uses. */
@@ -29,8 +30,8 @@ export function statsOf(id) {
 }
 
 export class Armory {
-  constructor({ scene, wallet, wardrobe, thumbs, store, play, note, show, openShop, tryOut, onWear }) {
-    Object.assign(this, { scene, wallet, wardrobe, thumbs, store, play, note, show, openShop, tryOut, onWear });
+  constructor({ scene, wallet, wardrobe, thumbs, store, play, note, show, celebrate: party, openShop, tryOut, onWear }) {
+    Object.assign(this, { scene, wallet, wardrobe, thumbs, store, play, note, show, party, openShop, tryOut, onWear });
     this.tab = 'weapons';
     this.shelf = 'classic';
     this.from = 'home';
@@ -51,7 +52,7 @@ export class Armory {
     const kind = { weapons: 'weapon', skins: 'skin', players: 'outfit' }[this.tab];
     const id = this.viewed[kind];
     const thing = { weapon: WEAPONS, skin: FINISHES, outfit: OUTFITS }[kind][id];
-    const blurb = { weapon: thing.blurb, skin: 'For your weapons, gloves and robot armor. Fun and epic weapons keep their own colors.', outfit: `${thing.blurb ?? ''} Comes with matching gloves and sleeves.` }[kind];
+    const blurb = { weapon: thing.blurb, skin: 'For your weapons and AR armor. Fun and epic weapons keep their own colors.', outfit: `${thing.blurb ?? ''} Comes with matching gloves and sleeves.` }[kind];
     return { kind, id, name: thing.name, blurb, price: this.wallet.price(kind, id) };
   }
 
@@ -295,17 +296,9 @@ export class Armory {
   }
 
   celebrate(pick) {
-    const box = $('unlock');
     const [rarity] = rarityOf(pick.kind, pick.id);
-    box.querySelector('small').textContent = `${rarity} ${{ weapon: 'weapon', skin: 'skin', outfit: 'character' }[pick.kind]} unlocked`;
-    box.querySelector('h2').textContent = pick.name;
-    this.picture(box.querySelector('canvas'), pick);
-    box.hidden = false;
-    this.play('mega');
-    box.querySelector('button').onclick = () => {
-      box.hidden = true;
-      this.equip();
-    };
+    this.party({
+      small: `${rarity} ${{ weapon: 'weapon', skin: 'skin', outfit: 'character' }[pick.kind]} unlocked`, title: pick.name, draw: (canvas) => this.picture(canvas, pick), button: 'Equip now', then: () => this.equip(),
+    });
   }
 }
-drawIcons();
