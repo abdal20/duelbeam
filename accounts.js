@@ -144,8 +144,15 @@ export function makeAccounts(bank, { auth = {}, extra = () => ({}) } = {}) {
       at.limit('email', 12);
       at.limit(`email:${sha(email)}`, 6, 3600e3, true);
       await allowed('email');
-      await identity.sendCode(email);
       const flow = await flowFor(at, { kind: 'email', provider: 'email', email });
+      try {
+        /* A link opens in a browser, never in the iPhone app. So only the website gets one that signs in. */
+        flow.verifier = await identity.sendCode(email, at.app ? null : `${at.home}/api/auth/callback/${flow.id}`);
+      } catch (error) {
+        flows.map.delete(flow.id);
+        throw error;
+      }
+      if (!at.app) at.bind(flow.secret);
       return { flow: `${flow.id}.${flow.secret}` };
     },
     verify: async (at) => {
@@ -252,16 +259,20 @@ export function makeAccounts(bank, { auth = {}, extra = () => ({}) } = {}) {
     },
   };
 
-  /* Where Apple and Google send people back to. */
+  /* Where Apple, Google and the link in the email send people back to. */
   const callback = async (at, id, query) => {
     const flow = flows.find(id);
     const back = (part) => (flow?.native ? `beamduel://signed?${new URLSearchParams(part)}` : `${at.home}/?${new URLSearchParams(part)}`);
-    if (!flow || flow.kind !== 'oauth' || !flow.verifier || (!flow.native && at.bound !== flow.secret)) return back({ signed: 'late' });
+    const mail = flow?.kind === 'email';
+    /* The link only works in the browser that asked for it. Otherwise someone could be tricked into opening a stranger's sign-in. */
+    if (!flow || !['oauth', 'email'].includes(flow.kind) || !flow.verifier || (!flow.native && at.bound !== flow.secret)) return back({ signed: mail ? 'elsewhere' : 'late' });
+    /* The link was used up, for example by a mail program that checks links. A code from the same email may still work. */
+    if (mail && !query.get('code')) return back({ signed: 'old' });
     const { verifier } = flow;
     flow.verifier = null;
     if (!query.get('code')) return back({ signed: query.get('error') === 'access_denied' ? 'no' : 'failed' });
     try {
-      const user = await identity.finishOAuth(query.get('code'), verifier);
+      const user = await identity.finishSignIn(query.get('code'), verifier);
       if (flow.native) {
         Object.assign(flow, { user, ticket: randomBytes(24).toString('base64url') });
         return back({ signed: 'ticket', flow: flow.id, ticket: flow.ticket });

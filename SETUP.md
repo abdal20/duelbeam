@@ -38,7 +38,9 @@ A button in the game turns on by itself, at most five minutes after you switch o
 
 ## 4. Email codes
 
-Supabase's own mail service only sends to members of your team, and only a few mails an hour. For real players you need a mail service (SMTP), for example Resend or Brevo. Both have a free plan, and you need a domain you own.
+The website works with the link Supabase puts in its emails, as long as it is opened in the same browser. The iPhone app needs a code instead of a link, and new free Supabase projects can only change the email after step 1.
+
+Supabase's own mail service only sends to members of your team, and only about two mails an hour. For real players you need a mail service (SMTP), for example Resend or Brevo. Both have a free plan, and you need a domain you own.
 
 1. In Supabase, open Authentication, then Emails, then SMTP Settings, and fill in what your mail service gives you.
 2. In the email templates "Magic Link" and "Confirm signup", replace the link with the code: `Your Beam Duel code is {{ .Token }}`

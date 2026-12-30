@@ -37,7 +37,9 @@ export async function fakeSupabase() {
     if (!['public', 'private'].includes(req.headers.apikey)) return send(401, {});
     if (path === 'settings') return send(200, { external: state.external });
     if (path === 'otp') {
+      if (state.refuse) return send(429, { error_code: state.refuse });
       state.sent.push(body.email);
+      state.mail = { email: body.email, provider: 'email', challenge: body.code_challenge, back: url.searchParams.get('redirect_to') };
       codes.set(body.email, '123456');
       return send(200, {});
     }
@@ -70,7 +72,15 @@ export async function fakeSupabase() {
     codes.set(code, { challenge: url.searchParams.get('code_challenge'), email, provider: url.searchParams.get('provider') });
     return `${url.searchParams.get('redirect_to')}?code=${code}`;
   };
-  return { ...state, state, users, approve, url: `http://localhost:${http.address().port}`, close: () => http.close() };
+  /* What happens when someone opens the link in the newest email. A link works once, and then its code is used up too. */
+  const openLink = () => {
+    const { mail } = state;
+    if (!codes.delete(mail.email)) return `${mail.back}?error=access_denied&error_code=otp_expired`;
+    const code = randomUUID();
+    codes.set(code, mail);
+    return `${mail.back}?code=${code}`;
+  };
+  return { ...state, state, users, approve, openLink, url: `http://localhost:${http.address().port}`, close: () => http.close() };
 }
 
 async function open(more = {}) {
@@ -384,4 +394,44 @@ test('a wrong database address is explained without showing the password', () =>
   assert.match(databaseHelp(fail('XX000', 'Tenant or user not found'), pooler), /postgres\.YOUR-PROJECT/);
   assert.match(databaseHelp(fail('SELF_SIGNED_CERT_IN_CHAIN', 'self-signed certificate in certificate chain'), pooler), /DATABASE_CA/);
   for (const code of ['ENETUNREACH', '28P01', 'ECONNREFUSED']) for (const url of [direct, pooler]) assert.doesNotMatch(databaseHelp(fail(code), url), /secret/);
+});
+
+test('the link in the email signs in, but only in the browser that asked for it', async (t) => {
+  const s = await open();
+  t.after(s.close);
+  const signed = async (d) => (await d.visit(s.supabase.openLink())).searchParams.get('signed');
+  const ann = s.device();
+  const guest = await ann.call('guest');
+  const { flow } = await ann.call('email', { email: 'ann@example.com' });
+  assert.equal(await signed(ann), 'linked');
+  const me = await ann.call('me');
+  assert.deepEqual([me.player, me.coins, me.links.length], [guest.player, 500, 1]);
+  assert.equal((await ann.call('verify', { flow, code: '123456' })).status, 410);
+
+  const again = s.device();
+  await again.call('email', { email: 'ann@example.com' });
+  assert.equal(await signed(again), 'in');
+  assert.equal((await again.call('me')).player, guest.player);
+
+  /* Someone types a stranger's address, and the stranger opens the link. Neither of them gets signed in. */
+  const thief = s.device();
+  const ownBrowser = s.device();
+  await thief.call('email', { email: 'ann@example.com' });
+  assert.equal(await signed(ownBrowser), 'elsewhere');
+  assert.equal((await thief.call('me')).none, true);
+  assert.equal((await ownBrowser.call('me')).none, true);
+
+  const late = s.device();
+  await late.call('email', { email: 'bob@example.com' });
+  s.supabase.openLink();
+  assert.equal(await signed(late), 'old');
+
+  /* The app can't open a link, so it only asks for a code. */
+  const phone = s.device(true);
+  const sent = await phone.call('email', { email: 'cat@example.com' });
+  assert.deepEqual([s.supabase.state.mail.back, s.supabase.state.mail.challenge], [null, undefined]);
+  assert.equal((await phone.call('verify', { flow: sent.flow, code: '123456' })).how, 'new');
+
+  s.supabase.state.refuse = 'over_email_send_rate_limit';
+  assert.match((await late.call('email', { email: 'bob@example.com' })).error, /in an hour/);
 });

@@ -34,8 +34,10 @@ export class Identity {
     if (answer.ok) return data;
     const code = data.error_code ?? data.code ?? data.error ?? '';
     if (admin && answer.status === 404) return null;
+    if (code === 'over_email_send_rate_limit') throw stop(429, 'Too many sign-in emails were sent. Try again in an hour, or sign in another way.');
     if (answer.status === 429) throw stop(429, 'Too many tries. Wait a minute, then try again.');
     if (code === 'otp_expired') throw stop(400, 'That code is wrong or too old. Check it, or ask for a new one.');
+    if (code === 'email_address_not_authorized') throw stop(503, 'Email sign-in isn’t open for everyone yet. Sign in another way, or play as a guest.');
     if (/email_address|validation_failed/.test(code)) throw stop(400, 'That email address doesn’t work. Check the spelling.');
     console.error('Supabase refused:', path.split('?')[0], answer.status, code);
     throw stop(502, 'Signing in didn’t work. Try again in a moment.');
@@ -67,12 +69,15 @@ export class Identity {
     return { verifier, url: `${this.url}/auth/v1/authorize?${query}` };
   }
 
-  async finishOAuth(code, verifier) {
+  async finishSignIn(code, verifier) {
     return this.who((await this.ask('token?grant_type=pkce', { body: { auth_code: code, code_verifier: verifier } })).access_token);
   }
 
-  async sendCode(email) {
-    await this.ask('otp', { body: { email, create_user: true } });
+  /* The email holds a code, a link or both. That depends on the template in Supabase. back is where the link leads. */
+  async sendCode(email, back) {
+    const verifier = back ? randomBytes(48).toString('base64url') : null;
+    await this.ask(back ? `otp?${new URLSearchParams({ redirect_to: back })}` : 'otp', { body: { email, create_user: true, ...(back && { code_challenge: sha(verifier), code_challenge_method: 's256' }) } });
+    return verifier;
   }
 
   async checkCode(email, token) {

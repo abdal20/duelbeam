@@ -288,8 +288,8 @@ try { if (!['known', 'wallet'].some((k) => localStorage.getItem('beamduel-' + k)
   <div class="sheet">
     <header class="bar-top"><h2 id="signinTitle"></h2><button class="square" id="signinClose" type="button" data-icon="close" aria-label="Close"></button></header>
     <p id="signinText"></p>
-    <form id="mailForm" autocomplete="on"><input id="mail" type="email" name="email" aria-label="Your email" placeholder="you@example.com" autocomplete="email" inputmode="email" maxlength="254" enterkeyhint="send" autocapitalize="none" spellcheck="false"><button class="go" type="submit" data-icon="next"><b>Send me a code</b></button></form>
-    <form id="codeForm" autocomplete="off"><input id="mailCode" name="code" aria-label="The code from the email" placeholder="000000" autocomplete="one-time-code" inputmode="numeric" maxlength="10" enterkeyhint="go"><button class="go" type="submit" data-icon="check"><b>Continue</b></button><button id="mailAgain" type="button">Send a new code</button></form>
+    <form id="mailForm" autocomplete="on"><input id="mail" type="email" name="email" aria-label="Your email" placeholder="you@example.com" autocomplete="email" inputmode="email" maxlength="254" enterkeyhint="send" autocapitalize="none" spellcheck="false"><button class="go" type="submit" data-icon="next"><b>Send me an email</b></button></form>
+    <form id="codeForm" autocomplete="off"><input id="mailCode" name="code" aria-label="The code from the email" placeholder="000000" autocomplete="one-time-code" inputmode="numeric" maxlength="10" enterkeyhint="go"><button class="go" type="submit" data-icon="check"><b>Continue</b></button><button id="mailAgain" type="button">Send a new email</button></form>
     <div id="choice" class="players-two"></div>
     <div class="spinner" aria-hidden="true"><i></i><i></i><i></i></div>
     <p class="note" id="signinNote" role="status"></p>

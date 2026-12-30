@@ -63,7 +63,7 @@ export class Account {
   async signIn(id) {
     unlockAudio();
     play('tap');
-    if (id === 'email') return this.sheet('mail', 'Your email', 'We send you a code. No password to remember.');
+    if (id === 'email') return this.sheet('mail', 'Your email', 'We send you an email to sign in with. No password to remember.');
     this.sheet('wait', `Continue with ${WAYS[id]}`, `Opening ${WAYS[id]}…`);
     try {
       if (id === 'apple' && phone) {
@@ -88,7 +88,7 @@ export class Account {
   }
 
   why(how) {
-    return { no: 'You closed the sign-in, so nothing changed.', late: 'That sign-in took too long. Start again.', taken: 'That sign-in already belongs to another player account.' }[how] ?? 'Signing in didn’t work. Try again in a moment.';
+    return { no: 'You closed the sign-in, so nothing changed.', late: 'That sign-in took too long. Start again.', old: 'That link was used already or is too old. Ask for a new email and open the newest one.', elsewhere: 'Open the link in the same browser where you asked for it.', taken: 'That sign-in already belongs to another player account.' }[how] ?? 'Signing in didn’t work. Try again in a moment.';
   }
 
   /* The sheet for email, codes, waiting and choosing. step decides what it shows. */
@@ -332,15 +332,28 @@ export class Account {
       this.work(event.target, async () => {
         const { flow } = await this.wallet.call('email', { email });
         this.flow = flow;
-        this.sheet('code', 'Check your email', `We sent a code to ${email}. It can take a minute.`);
+        this.sheet('code', 'Check your email', native ? `We sent an email to ${email}. Type the code from it here.` : `We sent an email to ${email}. Open its link in this browser, or type the code from it here.`);
       });
     };
     $('codeForm').onsubmit = (event) => {
       event.preventDefault();
       this.work(event.target, async () => this.arrived(await this.wallet.call('verify', { flow: this.flow, code: $('mailCode').value })));
     };
-    $('mailCode').oninput = () => { if ($('mailCode').value.replace(/\D/g, '').length === 6) $('codeForm').requestSubmit(); };
-    $('mailAgain').onclick = () => this.sheet('mail', 'Your email', 'We send you a new code.');
+    /* A pasted or filled-in code goes off by itself. A typed one waits for the button, because codes can have six to ten digits. */
+    let before = 0;
+    $('mailCode').oninput = () => {
+      const { length } = $('mailCode').value.replace(/\D/g, '');
+      if (length >= 6 && length - before > 1) $('codeForm').requestSubmit();
+      before = length;
+    };
+    /* The link in the email opens a second tab. When the player comes back to this one, it is signed in too. */
+    document.addEventListener('visibilitychange', async () => {
+      if (document.hidden || $('signin').hidden || $('signin').dataset.step !== 'code') return;
+      const { player, links } = this.wallet;
+      const now = await this.wallet.call('me').catch(() => null);
+      if (now?.links?.length && (now.player !== player || now.links.length > links.length)) location.reload();
+    });
+    $('mailAgain').onclick = () => this.sheet('mail', 'Your email', 'We send you a new email.');
     $('profileOpen').onclick = () => { unlockAudio(); play('tap'); this.open(); };
     $('profileClose').onclick = () => this.show('home');
     for (const button of $('profileTabs').children) button.onclick = () => { play('tap'); this.tab = button.dataset.tab; this.note('profileNote', ''); this.render(); };
