@@ -4,7 +4,7 @@ import { Shape } from './surfaces.js';
 import { FINISHES, MAX_HP } from './rules.js';
 import { groundAt } from './world-map.js';
 import { styleOf } from './viewmodel.js';
-import { isHero, heroNow, loadHero, heroMaterial, animateHero } from './heroes.js';
+import { isHero, heroNow, loadHero, heroMaterial, animateHero, makeEmbers } from './heroes.js';
 
 const PART = { shell: 0, trim: 1, dark: 2, light: 3, metal: 5, plastic: 6, glow: 7, cloth: 8 };
 const CARRY = 0.86;
@@ -235,12 +235,17 @@ function becomeHero(model, hero) {
   old.material.dispose();
   model.group.remove(old);
   model.group.add(mesh);
+  if (hero.rig.embers) {
+    model.embers = makeEmbers(model.uniforms);
+    model.group.add(model.embers);
+  }
   Object.assign(model, { mesh, hero, rig: hero.rig, back: hero.rig.sway, face: { narrow: 0, eye: [0, 0], to: [0, 0] } });
 }
 
 /* Far characters use the lighter shape. The gap between the two limits stops it from flickering. */
 export function detailFor(model, far) {
   if (!model.hero) return;
+  if (model.embers) model.embers.visible = far < 24;
   const { near, far: light } = model.hero;
   if (model.mesh.geometry === near ? far > 11 : far < 9.5) model.mesh.geometry = model.mesh.geometry === near ? light : near;
 }
@@ -363,7 +368,7 @@ const STANCE = {
   energy: { x: 0.09, y: -0.05, z: -0.36, run: [-0.4, 0.65, 0.25, 0.09] }, toy: { x: 0.1, y: -0.08, z: -0.36, run: [-0.25, 0.5, 0.35, 0.08] },
 };
 /* What a character does while standing around: how often, and which of look, check, hop, wave, shrug. */
-const HABITS = { astro: ['wave', 'hop', 'check'], cat: ['lick', 'shrug', 'look'], dino: ['roar', 'hop', 'look'], gnash: ['flex', 'look', 'check'], bamboo: ['chew', 'shrug', 'look'], glitch: ['glitch', 'wave', 'heart'] };
+const HABITS = { astro: ['wave', 'hop', 'check'], cat: ['lick', 'shrug', 'look'], dino: ['roar', 'hop', 'look'], gnash: ['flex', 'look', 'check'], bamboo: ['chew', 'shrug', 'look'], glitch: ['glitch', 'wave', 'heart'], foxy: ['sly', 'look', 'check'], penguin: ['shades', 'look', 'shades', 'check'], yeti: ['snow', 'wave', 'hop'], inferno: ['erupt', 'look', 'flex'] };
 const BACK = new THREE.Vector3(0, 0, 1);
 const KNEE = new THREE.Vector3(0, 0.1, -1);
 const ease = (rate, dt) => 1 - Math.exp(-rate * dt);
@@ -482,7 +487,7 @@ export function poseFighter(model, map, { x, y, z, yaw, pitch }, time, dt, id, e
   bones.chest.quaternion.setFromEuler(euler.set(pitch * 0.4 - model.lean + model.kick * 0.09 - model.land * 0.25, -0.16 + model.twist * 0.18, model.side, 'YXZ'));
   euler.order = 'XYZ';
   bones.head.position.set(0, rig.neck, -0.005).applyQuaternion(bones.chest.quaternion).add(chest);
-  bones.head.quaternion.setFromEuler(euler.set(pitch * 0.85 - model.lean * 0.3 + (model.reload ? 0.28 : 0) * -1 + (act === 'check' ? -act1 * 0.35 : 0) + (act === 'chew' ? act3 * 0.07 : act === 'lick' ? act3 * 0.13 - act1 * 0.16 : act === 'roar' ? act1 * 0.34 + act3 * 0.05 : 0), act === 'glitch' || act === 'roar' ? act3 * 0.22 : act === 'lick' ? act1 * 0.24 : act === 'flex' ? act1 * 0.55 : act === 'look' ? Math.sin(into * Math.PI * 2) * 0.85 : 0, model.side * 0.3 + (act === 'shrug' ? act3 * 0.16 : 0) + (act === 'chew' ? act1 * 0.14 : act === 'heart' || act === 'lick' ? act1 * 0.22 : act === 'glitch' ? act1 * 0.12 : 0)));
+  bones.head.quaternion.setFromEuler(euler.set(pitch * 0.85 - model.lean * 0.3 + (model.reload ? 0.28 : 0) * -1 + (act === 'check' ? -act1 * 0.35 : 0) + (act === 'chew' ? act3 * 0.07 : act === 'lick' ? act3 * 0.13 - act1 * 0.16 : act === 'roar' ? act1 * 0.34 + act3 * 0.05 : act === 'shades' ? act1 * -0.2 : act === 'snow' ? act1 * 0.5 : act === 'erupt' ? act1 * 0.42 + act3 * 0.07 : act === 'sly' ? act1 * -0.12 : 0), act === 'glitch' || act === 'roar' ? act3 * 0.22 : act === 'snow' ? act3 * 0.16 : act === 'shades' ? Math.sin(into * Math.PI * 2) * 0.22 * act1 : act === 'sly' ? act1 * -0.42 : act === 'lick' ? act1 * 0.24 : act === 'flex' ? act1 * 0.55 : act === 'look' ? Math.sin(into * Math.PI * 2) * 0.85 : 0, model.side * 0.3 + (act === 'shrug' ? act3 * 0.16 : 0) + (act === 'chew' ? act1 * 0.14 : act === 'heart' || act === 'lick' ? act1 * 0.22 : act === 'glitch' ? act1 * 0.12 : act === 'sly' ? act1 * 0.2 + act3 * 0.04 : 0)));
 
   let pull = 0;
   let sway = 0;
@@ -533,16 +538,20 @@ export function poseFighter(model, map, { x, y, z, yaw, pitch }, time, dt, id, e
     if (!i && act === 'shrug') hand.lerp(V[2].set(-0.36, 0.2 + act3 * 0.05, -0.24).add(hips), Math.min(1, act1 * 1.6));
     if (!i && act === 'lick') hand.lerp(V[2].set(-0.13, 0.6 + act3 * 0.035, -0.23).add(hips), Math.min(1, act1 * 1.8));
     if (!i && act === 'roar') hand.lerp(V[2].set(-0.4, 0.5 + act3 * 0.03, -0.26).add(hips), Math.min(1, act1 * 1.8));
+    if (!i && act === 'shades') hand.lerp(V[2].set(-0.17, 0.72 - act1 * 0.03, -0.25).add(hips), Math.min(1, act1 * 1.8));
+    if (!i && act === 'snow') hand.lerp(V[2].set(-0.36, 0.42 + act3 * 0.03, -0.32).add(hips), Math.min(1, act1 * 1.6));
+    if (!i && act === 'erupt') hand.lerp(V[2].set(-0.5, 0.5 + act3 * 0.03, -0.12).add(hips), Math.min(1, act1 * 1.7));
+    if (!i && act === 'sly') hand.lerp(V[2].set(-0.15, 0.56 + act3 * 0.02, -0.25).add(hips), Math.min(1, act1 * 1.7));
     const pole = V[11].set(sign * 0.75, -1, 0.35);
     if (model.hero) {
       /* The grip point is where the closed fingers meet. The wrist sits behind it. */
       const two = !i && SMALL.includes(model.style) && !model.reload;
-      const free = i ? 0 : ['wave', 'lick', 'roar'].includes(act) ? Math.min(1, act1 * 1.8) : act === 'shrug' || act === 'flex' || act === 'heart' ? Math.min(1, act1 * 1.6) : model.reload && r < 0.62 ? busy : 0;
+      const free = i ? 0 : ['wave', 'lick', 'roar', 'shades', 'erupt', 'sly'].includes(act) ? Math.min(1, act1 * 1.8) : act === 'shrug' || act === 'flex' || act === 'heart' || act === 'snow' ? Math.min(1, act1 * 1.6) : model.reload && r < 0.62 ? busy : 0;
       palm.copy(tilt).multiply(i ? GRIP.R : two ? GRIP.both : GRIP.L);
       if (!i && act === 'flex') { hand.lerp(V[2].set(-0.5, 0.66, -0.02 + act3 * 0.02).add(hips), Math.min(1, act1 * 1.6)); pole.set(-1, -0.25 - (1 - act1) * 0.75, 0.1); }
       if (!i && act === 'heart') hand.lerp(V[2].set(-0.1, 0.36, -0.3).add(hips), Math.min(1, act1 * 1.6));
       if (free > 0) {
-        euler.set(['wave', 'lick', 'roar'].includes(act) ? Math.PI : act === 'flex' ? 2.7 : act === 'shrug' ? 1.5 : 0.9, act === 'wave' || act === 'roar' ? -1.4 : act === 'lick' ? 1.2 : act === 'shrug' ? -0.9 : 0, act === 'wave' ? act3 * 0.35 : 0, 'YXZ');
+        euler.set(['wave', 'lick', 'roar', 'shades', 'sly'].includes(act) ? Math.PI : act === 'erupt' ? 2.8 : act === 'flex' ? 2.7 : act === 'shrug' || act === 'snow' ? 1.5 : 0.9, act === 'wave' || act === 'roar' ? -1.4 : act === 'lick' || act === 'sly' ? 1.2 : act === 'shades' ? 0.9 : act === 'shrug' ? -0.9 : act === 'snow' ? -1.5 : 0, act === 'wave' ? act3 * 0.35 : 0, 'YXZ');
         relaxed.setFromEuler(euler);
         euler.order = 'XYZ';
         palm.slerp(relaxed, free);
@@ -557,7 +566,7 @@ export function poseFighter(model, map, { x, y, z, yaw, pitch }, time, dt, id, e
       mitt.quaternion.copy(palm);
       const fingers = bones[`curl${side}`];
       fingers.position.copy(V[17].set(0, -0.1 * size, 0)).applyQuaternion(palm).add(wrist);
-      fingers.quaternion.copy(palm).multiply(basisTurn.setFromAxisAngle(BACK, sign * (act === 'flex' ? -0.25 : 0.75) * free));
+      fingers.quaternion.copy(palm).multiply(basisTurn.setFromAxisAngle(BACK, sign * (act === 'flex' || act === 'erupt' ? -0.25 : act === 'snow' ? 0.35 : 0.75) * free));
     } else {
       const elbow = bend(shoulder, hand, ARM, FORE + 0.02, pole, V[6]);
       hang(bones[`arm${side}`], shoulder, elbow, BACK);

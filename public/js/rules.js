@@ -177,11 +177,15 @@ export const FINISHES = {
 
 export const OUTFITS = {
   astro: { name: 'Astronaut', blurb: 'One small step, one big jump pad. Free for everyone.' },
-  cat: { name: 'Cat', blurb: 'Knocks your things off the shelf. Not sorry.' },
+  cat: { name: 'Cat', blurb: 'Knocks your things off the shelf. Not sorry. Free for everyone.' },
   dino: { name: 'Dino', blurb: 'Short temper, big smile, no idea what a door is.' },
   bamboo: { name: 'Bamboo', blurb: 'Heavyweight panda. Snacks on his own gear.' },
   gnash: { name: 'Gnash', blurb: 'Hammerhead. Never skips arm day. One gold tooth.' },
   glitch: { name: 'Glitch', blurb: 'An arcade screen that learned to walk. Her face shows her mood.' },
+  foxy: { name: 'Foxy', blurb: 'Quick hands, big tail. Count your coins afterwards.' },
+  penguin: { name: 'Mr. Freeze', blurb: 'Always overdressed. Looks over his sunglasses when you miss.' },
+  yeti: { name: 'Frost', blurb: 'Loves company and snowball fights. Knits his own scarves.' },
+  inferno: { name: 'Inferno', blurb: 'A volcano that learned to walk. Lava inside, armor outside.' },
 };
 export const STARTER = 'astro';
 /* Characters that are gone, and what they cost. Whoever bought one gets these coins back. The astronaut is free now, so it is here too. */
@@ -199,7 +203,7 @@ export const PRICES = {
     steel: 250, woodland: 250, desert: 250, arctic: 250, veteran: 300, carbon: 350, walnut: 350, tiger: 400, donut: 400, marble: 450, damascus: 450,
     glacier: 500, dragon: 550, hive: 600, circuit: 600, chrome: 700, royal: 800, magma: 900, galaxy: 900,
   },
-  outfit: { cat: 900, dino: 900, bamboo: 1300, gnash: 1300, glitch: 2000 },
+  outfit: { dino: 900, bamboo: 1300, gnash: 1300, glitch: 2000, foxy: 800, penguin: 1200, yeti: 1500, inferno: 2500 },
 };
 export const PACKS = {
   small: { name: 'Handful', coins: 500, cents: 199 },

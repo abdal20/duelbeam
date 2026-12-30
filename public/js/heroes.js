@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 /* Characters that were sculpted and saved as GLB files (made by tools/characters). They share one skeleton with everyone else. */
-export const HEROES = { astro: 1, cat: 1, dino: 1, bamboo: 1, gnash: 1, glitch: 1 };
+export const HEROES = { astro: 1, cat: 1, dino: 1, bamboo: 1, gnash: 1, glitch: 1, foxy: 1, penguin: 1, yeti: 1, inferno: 1 };
 export const isHero = (id) => Object.hasOwn(HEROES, id);
 
 const ready = new Map();
@@ -29,6 +29,10 @@ export function loadHero(id) {
     }));
   }
   return coming.get(id);
+}
+/* Looking through the shop puts every character on the graphics chip. This takes the ones off that a match doesn't need. They come back by themselves. */
+export function restHeroes(keep) {
+  for (const [id, hero] of ready) if (!keep.includes(id)) Object.values(hero.maps).forEach((map) => map.dispose());
 }
 export const loadHeroes = (ids) => Promise.all([...new Set(ids)].map(loadHero));
 
@@ -78,6 +82,7 @@ export function heroMaterial(uniforms, maps) {
           float thread = kind == 1 ? sin(vRaw.y * 2100.0) * sin((vRaw.x + vRaw.z) * 1500.0 + sin(vRaw.y * 2100.0)) * 0.09 : kind == 3 ? sin((vRaw.x + vRaw.y * 1.3 + vRaw.z) * 2300.0) * 0.06 : kind == 2 ? (speck(vRaw * vec3(900.0, 130.0, 900.0)) - 0.5) * 0.12 : 0.0;
           diffuseColor.rgb *= 1.0 + thread * close;
         }`)
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nif (vKind > 8.5) metalnessFactor = 0.0;')
       .replace('#include <emissivemap_fragment>', `
         float facing = abs(dot(normalize(vNormal), normalize(vViewPosition)));
         float rim = pow(1.0 - facing, 3.0);
@@ -85,12 +90,44 @@ export function heroMaterial(uniforms, maps) {
         totalEmissiveRadiance += (diffuseColor.rgb * 0.7 + 0.12) * rim * (kind == 2 ? 0.75 : kind == 1 ? 0.5 : kind == 7 || kind == 5 ? 0.0 : 0.3);
         totalEmissiveRadiance += diffuseColor.rgb * 0.05;
         if (kind == 5) totalEmissiveRadiance = screenGlow(vec2(vRaw.x / 0.128, (vRaw.y - 1.703) / 0.1), mood, blink, clock, shake);
+        /* Lava: the metal channel says how hot each spot is. Slow waves of heat run through the cracks. */
+        if (kind == 9) {
+          float heat = texture2D(metalnessMap, vMetalnessMapUv).b;
+          float flow = 0.72 + 0.28 * sin(vRaw.y * 9.0 - clock * 1.7 + sin(vRaw.x * 14.0 + clock * 0.9) * 1.4) + 0.12 * sin(clock * 5.3 + vRaw.z * 31.0);
+          totalEmissiveRadiance = mix(totalEmissiveRadiance, mix(vec3(1.0, 0.075, 0.008), vec3(1.0, 0.4, 0.045), smoothstep(0.4, 1.05, heat * flow)) * (0.45 + 1.55 * heat) * flow, smoothstep(0.06, 0.4, heat));
+        }
         if (kind == 6) totalEmissiveRadiance = diffuseColor.rgb * (1.5 + 0.5 * sin(clock * 3.0));
         totalEmissiveRadiance += vec3(1.0, 0.75, 0.6) * flash * (0.12 + rim * 1.6);
         if (rise < 1.0) totalEmissiveRadiance += lightColor * smoothstep(0.24, 0.0, edgeOn) * 5.0;`);
   };
   material.customProgramCacheKey = () => 'hero';
   return material;
+}
+
+/* Sparks that rise from Inferno's crown and shoulders. The graphics chip moves them, so they cost next to nothing. */
+const SPARKS = 34;
+let sparkShape;
+export function makeEmbers(uniforms) {
+  if (!sparkShape) {
+    sparkShape = new THREE.BufferGeometry();
+    const seeds = Float32Array.from({ length: SPARKS * 4 }, (_, i) => ((Math.sin(i * 91.7 + 4.1) * 43758.5) % 1 + 1) % 1);
+    sparkShape.setAttribute('position', new THREE.BufferAttribute(new Float32Array(SPARKS * 3), 3));
+    sparkShape.setAttribute('seed', new THREE.BufferAttribute(seeds, 4));
+    sparkShape.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1.7, 0), 1.4);
+  }
+  const material = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { clock: uniforms.clock, rise: uniforms.rise, burst: uniforms.shake, from: { value: new THREE.Vector3(0, 1.86, 0) } },
+    vertexShader: `attribute vec4 seed; uniform float clock; uniform float burst; uniform vec3 from; varying float vHot;
+      void main() {
+        float t = fract(clock * (0.32 + seed.x * 0.3) + seed.y); float turn = seed.z * 6.283; bool crown = seed.w < 0.68;
+        vec3 at = crown ? from + vec3(cos(turn), 0.0, sin(turn)) * 0.085 : vec3(seed.x < 0.5 ? -0.31 : 0.31, from.y - 0.36, 0.0) + vec3(cos(turn), 0.0, sin(turn)) * 0.07;
+        at.y += t * (0.45 + seed.x * 0.3) * (1.0 + burst * 0.9); at.xz += vec2(sin(clock * 2.1 + seed.z * 20.0), cos(clock * 1.7 + seed.y * 20.0)) * 0.07 * t + vec2(cos(turn), sin(turn)) * t * 0.09 * (1.0 + burst * 1.6);
+        vHot = (1.0 - t) * smoothstep(0.0, 0.08, t) * (0.65 + 0.35 * sin(clock * 17.0 + seed.y * 40.0));
+        vec4 view = modelViewMatrix * vec4(at, 1.0); gl_Position = projectionMatrix * view; gl_PointSize = clamp(projectionMatrix[1][1] * (0.5 + seed.z * 0.75) * (6.0 + burst * 4.0) / -view.z, 1.0, 14.0);
+      }`,
+    fragmentShader: `uniform float rise; varying float vHot; void main() { float d = length(gl_PointCoord - 0.5); if (d > 0.5 || rise < 0.9) discard; gl_FragColor = vec4(mix(vec3(1.0, 0.16, 0.02), vec3(1.0, 0.72, 0.28), vHot) * vHot * 1.6, smoothstep(0.5, 0.05, d)); }`,
+  });
+  return Object.assign(new THREE.Points(sparkShape, material), { frustumCulled: false, renderOrder: 4 });
 }
 
 const ease = (rate, dt) => 1 - Math.exp(-rate * dt);
@@ -114,7 +151,7 @@ export function animateHero(model, { time, dt, id, speed, act, act1, act3, pull,
   }
   const b = (time - (face.blinkFrom ?? -9)) / 0.17;
   const closing = b < 1 ? Math.sin(b * Math.PI) : 0;
-  face.narrow += ((hurt ? -0.55 : busy ? 0.32 : act === 'flex' || act === 'roar' ? -0.3 : act === 'lick' ? 0.55 : 0) - face.narrow) * ease(14, dt);
+  face.narrow += ((hurt ? -0.55 : busy ? 0.32 : act === 'flex' || act === 'roar' || act === 'erupt' || act === 'snow' ? -0.3 : act === 'lick' || act === 'sly' ? 0.55 : 0) - face.narrow) * ease(14, dt);
   if (time > (face.lookAt ?? 0)) {
     face.lookAt = time + 0.7 + Math.random() * 2.2;
     face.to = busy || speed > 2 ? [0, 0] : [(Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.2];
@@ -133,12 +170,21 @@ export function animateHero(model, { time, dt, id, speed, act, act1, act3, pull,
       onHead(bones[`ear${side}`], [rig.ear[0] * s, rig.ear[1], rig.ear[2]], pull * 0.35 + act3 * 0.1, 0, s * (flick * 0.35 - pull * 0.2));
     }
   }
+  /* Sunglasses that slide down his beak, so he can look at you over them. */
+  if (rig.prop === 'shades') {
+    const down = act === 'shades' ? Math.min(1, act1 * 1.7) : 0;
+    onHead(bones.jaw, [rig.jaw[0], rig.jaw[1] - down * 0.034, rig.jaw[2] - down * 0.03], -down * 0.16, 0, 0);
+  }
   if (rig.tip) {
     const { back, tip } = bones;
     tip.position.copy(at.set(rig.tip[0] - rig.back[0], rig.tip[1] - rig.back[1], rig.tip[2] - rig.back[2])).applyQuaternion(back.quaternion).add(back.position);
     model.late ??= new THREE.Quaternion().copy(back.quaternion);
     model.late.slerp(back.quaternion, ease(7, dt));
     tip.quaternion.copy(model.late).multiply(turn.setFromEuler(euler.set(rig.sway === 'tail' ? -pull * 0.2 : pull * 0.3, sway, 0)));
+  }
+  if (model.embers) {
+    model.embers.material.uniforms.from.value.set(rig.embers[0], rig.embers[1] - 1.145 - rig.neck, rig.embers[2]).applyQuaternion(head.quaternion).add(head.position);
+    uniforms.shake.value += ((act === 'erupt' ? act1 : 0) - uniforms.shake.value) * ease(9, dt);
   }
   if (!rig.eye) {
     const mood = hurt ? MOOD.hurt : model.reload ? MOOD.calm : busy ? MOOD.angry : act === 'wave' ? MOOD.happy : act === 'glitch' ? (act1 > 0.85 ? MOOD.static : MOOD.wink) : act === 'heart' ? MOOD.heart : speed > 3.5 ? MOOD.happy : MOOD.calm;

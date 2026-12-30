@@ -11,7 +11,7 @@ export const css = (n) => `#${n.toString(16).padStart(6, '0')}`;
 const RARITY = [['Standard', '#9fabb3'], ['Uncommon', '#7fe08a'], ['Rare', '#4db2ff'], ['Epic', '#c58bff'], ['Legendary', '#ffb52e']];
 export function rarityOf(kind, id) {
   const price = PRICES[kind][id] ?? 0;
-  if (kind === 'outfit') return !price ? ['Starter', '#9fabb3'] : RARITY[price < 1000 ? 2 : price < 2000 ? 3 : 4];
+  if (kind === 'outfit') return !price ? ['Free', '#d8ff3e'] : RARITY[price < 1000 ? 2 : price < 2000 ? 3 : 4];
   return RARITY[!price ? 0 : price < 400 ? 1 : price < 600 ? 2 : price < 900 ? 3 : 4];
 }
 
@@ -170,7 +170,7 @@ export class Armory {
       button.setAttribute('aria-pressed', id === pick.id);
       button.style.setProperty('--rare', rarityOf(pick.kind, id)[1]);
       button.lastElementChild.textContent = { weapon: WEAPONS, skin: FINISHES, outfit: OUTFITS }[pick.kind][id].name;
-      if (price) button.dataset.price = price;
+      if (price || (tab === 'players' && !PRICES.outfit[id])) button.dataset.price = price || 'FREE';
       else button.removeAttribute('data-price');
       const on = tab === 'weapons' ? this.loadout.indexOf(id) + 1 || '' : id === (tab === 'skins' ? this.finish : this.outfit) ? '✓' : '';
       if (on) button.dataset.on = on;

@@ -3,7 +3,7 @@ import { WEAPONS, FINISHES } from './rules.js';
 import { EYE, liveMap, refreshIce, floorAt, SPEED, LANE_BOOST, JUMP, cleanMap, glide, laneAt, castShot, aimFrom, throwBomb, rollBomb, BOMB, CELL } from './world-map.js';
 import { ICE_HP } from './frost-map.js';
 import { buildArena } from './arena.js';
-import { HEROES, loadHeroes } from './heroes.js';
+import { loadHeroes, makeEmbers, restHeroes } from './heroes.js';
 import { makeFighter, dropFighter, poseFighter, arm, detailFor } from './fighter.js';
 import { Flyers, sendFlying } from './flyers.js';
 import { Effects, hitSpot, surfaceUnder } from './effects.js';
@@ -106,7 +106,10 @@ export class WorldGame {
     this.finishMap(next);
     step(0.62, 'Getting characters');
     /* A slow connection must not hold up the match. Characters that arrive late are swapped in when they do. */
-    const heroes = await Promise.race([loadHeroes(Object.keys(HEROES)), new Promise((done) => { setTimeout(done, 6000, []); })]);
+    /* Only the characters that are in this room. Everyone else is fetched when they join. */
+    const here = ['glitch', ...[...this.names.values()].map((m) => m.outfit)];
+    restHeroes(here);
+    const heroes = await Promise.race([loadHeroes(here), new Promise((done) => { setTimeout(done, 6000, []); })]);
     for (const hero of heroes) if (hero) Object.values(hero.maps).forEach((map) => this.scene.renderer.initTexture(map));
     step(0.7, 'Preparing materials');
     await paint();
@@ -114,6 +117,19 @@ export class WorldGame {
     step(1, 'Ready');
     await paint();
     this.events.mapped(next);
+  }
+
+  /* Sends the pictures of new characters to the graphics chip one at a time, so nobody who joins causes a stutter. */
+  async upload(heroes) {
+    this.sent ??= new Set();
+    for (const hero of heroes) {
+      if (!hero || this.sent.has(hero)) continue;
+      this.sent.add(hero);
+      for (const map of new Set(Object.values(hero.maps))) {
+        await new Promise(requestAnimationFrame);
+        this.scene.renderer.initTexture(map);
+      }
+    }
   }
 
   finishMap(next) {
@@ -124,6 +140,7 @@ export class WorldGame {
     if (this.spare) return;
     this.spare = makeFighter('bone');
     this.spareHero = makeFighter('bone', 'glitch');
+    this.spareHero.group.add(makeEmbers(this.spareHero.uniforms));
     for (const { group } of [this.spare, this.spareHero]) {
       group.visible = false;
       this.scene.world.add(group);
@@ -211,7 +228,7 @@ export class WorldGame {
     } else if (msg.t === 'roster') {
       this.list = [...msg.list].sort((a, b) => b.tags - a.tags || a.id - b.id);
       this.names = new Map(msg.list.map((m) => [m.id, m]));
-      loadHeroes(msg.list.map((m) => m.outfit));
+      loadHeroes(msg.list.map((m) => m.outfit)).then((heroes) => this.upload(heroes));
       for (const [id, other] of this.others) {
         if (this.names.has(id)) continue;
         dropFighter(other.model);

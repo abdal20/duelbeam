@@ -143,7 +143,7 @@ class Rig:
         return w
 
 # ---------- one sculpted piece
-KIND = dict(plain=0, knit=1, fur=2, canvas=3, rubber=4, screen=5, glow=6, eye=7, skin=8)
+KIND = dict(plain=0, knit=1, fur=2, canvas=3, rubber=4, screen=5, glow=6, eye=7, skin=8, lava=9)
 class Piece:
     """f: shape; fine: small surface detail only for the textures; look: colors; bones: weights; mirror: also make the left one."""
     def __init__(s, name, f, box, look, bones, tris, fine=None, kind='plain', mirror=False, cell=0.005, res=1.0, detail=None):
@@ -177,7 +177,7 @@ class Piece:
         return s
 
 class Hero:
-    def __init__(s, name, rig, pieces): s.name, s.rig, s.pieces = name, rig, pieces
+    def __init__(s, name, rig, pieces, loose=0.05): s.name, s.rig, s.pieces, s.loose = name, rig, pieces, loose
     def make(s, out, size=1024, over=1, share=0.34):
         t0 = time.time()
         for p in s.pieces: p.build()
@@ -274,7 +274,7 @@ class Hero:
         d = s.data; n = len(d['position']); src = d['index'].reshape(-1).astype(np.uint32)
         # points that sit in the same place are joined first, so seams don't stop the simplifier
         _, first, back = np.unique(np.round(d['position'] * 20000).astype(np.int64), axis=0, return_index=True, return_inverse=True); joined = first[back.reshape(-1)][src].astype(np.uint32)
-        out = np.zeros(len(src), np.uint32); err = np.zeros(1, F); count = mo.simplify(out, joined, d['position'], len(src), n, 12, int(len(src) * share) // 3 * 3, 0.05, 0, err); d['far'] = s.reseam(out[:count], src, joined)
+        out = np.zeros(len(src), np.uint32); err = np.zeros(1, F); count = mo.simplify(out, joined, d['position'], len(src), n, 12, int(len(src) * share) // 3 * 3, s.loose, 0, err); d['far'] = s.reseam(out[:count], src, joined)
         print('  far', count // 3, 'triangles, error', float(err[0]))
     def reseam(s, tri, src, joined):
         """Gives every joined corner the texture point that fits its own triangle best."""

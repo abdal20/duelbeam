@@ -112,3 +112,27 @@ def grow(piece, k, center, move=(0, 0, 0), own_bones=False):
     if own_bones: piece.bones = lambda p: bones(back(p))
     piece.box = tuple(tuple(float(x) for x in (V(*b) - c) * k + c + m) for b in piece.box); return piece
 def grown(p, k, center, move=(0, 0, 0)): return tuple(float(x) for x in (V(*p) - V(*center)) * k + V(*center) + V(*move))
+
+def cells(p, seed=0.0):
+    """Cracked rock: how far a point is from the nearest crack, and a random number for its stone."""
+    i = np.floor(p).astype(np.int32); f = (p - i).astype(F); a = np.full(len(p), 9.0, F); b = a.copy(); who = np.zeros(len(p), F)
+    from sculpt import _lat
+    s = int(seed)
+    for x in (-1, 0, 1):
+        for y in (-1, 0, 1):
+            for z in (-1, 0, 1):
+                j = i + (x, y, z); g = lambda k: _lat[(j[:, 0] + k + s) & 31, (j[:, 1] + 7 * k) & 31, (j[:, 2] + 13 * k) & 31]
+                d = np.sqrt((x + g(1) * 0.86 + 0.07 - f[:, 0]) ** 2 + (y + g(2) * 0.86 + 0.07 - f[:, 1]) ** 2 + (z + g(3) * 0.86 + 0.07 - f[:, 2]) ** 2); on = d < a; b = np.where(on, a, np.minimum(b, d)); who = np.where(on, g(4), who); a = np.where(on, d, a)
+    return b - a, who
+def column(p, a, b, r, slant=0.0):
+    """A six-sided basalt column from a to b."""
+    a, b = V(*a), V(*b); L = float(length(b - a)); y = (b - a) / L; x = np.cross(y, V(0.2, 0.1, 1.0)); x /= length(x); z = np.cross(x, y); q = p - a; u, t, w = q @ x, q @ y, q @ z
+    h = np.maximum(np.maximum(np.abs(u), np.abs(0.5 * u + 0.866 * w)), np.abs(0.5 * u - 0.866 * w)) - r * (1 - 0.12 * np.clip(t / L, 0, 1)); return smax(h, np.maximum(-t, t - L + slant * u), 0.004)
+
+def baggy(rig):
+    """Weights for wide trousers: each leg belongs to its own side right up to the middle, so they never pull on each other."""
+    def w(p):
+        out = rig.weights(p, ('body', 'legs')); k = smooth(0.9, 0.82, p[:, 1]); r = smooth(-0.004, 0.004, p[:, 0])
+        for b in ('thigh', 'shin'): both = out[b + 'L'] + out[b + 'R']; out[b + 'R'] = out[b + 'R'] * (1 - k) + both * r * k; out[b + 'L'] = out[b + 'L'] * (1 - k) + both * (1 - r) * k
+        return out
+    return w

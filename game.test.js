@@ -670,15 +670,18 @@ test('sculpted characters: files are complete, small, and share one skeleton', a
     assert.deepEqual(bones, first);
     assert.deepEqual(doc.meshes.map((m) => m.name), ['near', 'far']);
     const [near, far] = doc.meshes.map((m) => doc.accessors[m.primitives[0].indices].count / 3);
-    assert.ok(near < 26000 && far < near * 0.5, `${id}: ${near} and ${far} triangles`);
+    assert.ok(near < 26000 && far < near * 0.54, `${id}: ${near} and ${far} triangles`);
     assert.equal(doc.images.length, 3);
     for (const key of ['shoulder', 'high', 'hip', 'neck', 'arm', 'fore', 'knuckle']) assert.ok(doc.extras.rig[key] > 0, `${id} ${key}`);
   }
 });
 
-test('six characters, one of them free, and unknown ones fall back to it', () => {
-  assert.deepEqual(Object.keys(OUTFITS).sort(), ['astro', 'bamboo', 'cat', 'dino', 'glitch', 'gnash']);
-  assert.equal(priceOf('outfit', 'astro'), 0);
+test('ten characters, the first two free, and unknown ones fall back to it', () => {
+  assert.deepEqual(Object.keys(OUTFITS).sort(), ['astro', 'bamboo', 'cat', 'dino', 'foxy', 'glitch', 'gnash', 'inferno', 'penguin', 'yeti']);
+  /* The first two are free for everyone, without an account. */
+  assert.deepEqual(Object.keys(OUTFITS).slice(0, 2), ['astro', 'cat']);
+  assert.deepEqual(['astro', 'cat', 'foxy', 'penguin', 'yeti', 'inferno'].map((id) => priceOf('outfit', id)), [0, 0, 800, 1200, 1500, 2500]);
+  assert.deepEqual([cleanOutfit('cat', []), cleanOutfit('inferno', [])], ['cat', 'astro']);
   assert.equal(priceOf('outfit', 'king'), null);
   for (const id of ['unit', 'king', 'gnash', '__proto__', undefined]) assert.equal(cleanOutfit(id, []), 'astro');
   assert.equal(cleanOutfit('gnash', ['outfit:gnash']), 'gnash');

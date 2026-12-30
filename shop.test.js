@@ -92,6 +92,26 @@ test('things cost their price once and never more than the player has', async ()
   s.close();
 });
 
+test('new characters cost what the shop says, and the free ones are open to guests', async () => {
+  const s = await open();
+  const { key } = await s.call('wallet');
+  const id = idOf(key);
+  const wear = async (outfit) => (await s.call('save', key, { outfit })).outfit;
+  assert.deepEqual([await wear('cat'), await wear('astro'), await wear('inferno')], ['cat', 'astro', 'astro']);
+  assert.equal((await s.call('buy', key, { kind: 'outfit', id: 'foxy' })).status, 409, '500 coins are not enough');
+  await s.bank.change(id, (w, pay) => { pay({ id: 'gift', kind: 'match', coins: 6000 }); });
+  let left = 6500;
+  for (const [outfit, price] of [['foxy', 800], ['penguin', 1200], ['yeti', 1500], ['inferno', 2500]]) {
+    left -= price;
+    assert.equal((await s.call('buy', key, { kind: 'outfit', id: outfit })).coins, left);
+    assert.equal(await wear(outfit), outfit);
+  }
+  /* Someone who paid for the cat earlier keeps it on record. */
+  await s.bank.change(id, (w) => { w.owned.push('outfit:cat'); });
+  assert.ok((await balanced(s.bank, id)).owned.includes('outfit:cat'));
+  s.close();
+});
+
 test('the daily reward pays once a day, grows for a week and starts over', async () => {
   const s = await open();
   const { key } = await s.call('wallet');
@@ -314,7 +334,7 @@ test('what costs coins is fair', () => {
   for (const [kind, list] of Object.entries(PRICES)) for (const [id, price] of Object.entries(list)) assert.ok(priceOf(kind, id) === price && price >= 200 && price <= 3000, `${kind}:${id}`);
   for (const [id, price] of Object.entries(PRICES.outfit)) assert.ok(OUTFITS[id] && ((price >= 600 && price <= 900) || (price >= 1200 && price <= 1800) || (price >= 2000 && price <= 3000)), id);
   for (const price of Object.values(PRICES.skin)) assert.ok(price >= 200 && price <= 1000);
-  assert.equal(Object.keys(OUTFITS).filter((id) => priceOf('outfit', id) === 0).length, 1);
+  assert.equal(Object.keys(OUTFITS).filter((id) => priceOf('outfit', id) === 0).length, 2);
   assert.deepEqual(Object.values(PACKS).map((p) => [p.coins, p.cents]), [[500, 199], [1400, 499], [3200, 999], [7000, 1999]]);
   assert.equal(cleanKey('nope'), null);
 });

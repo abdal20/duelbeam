@@ -7,7 +7,7 @@ export const UPPER = 0.29;
 const [ELBOW, SHOULDER] = [25, 26];
 export const FINGERS = { thumb: [1, 2, 3, 4], index: [6, 7, 8, 9], middle: [11, 12, 13, 14], ring: [16, 17, 18, 19], pinky: [21, 22, 23, 24] };
 const PARENT = Array.from({ length: 25 }, (_, i) => (i === 0 ? -1 : [1, 5, 10, 15, 20].includes(i) ? 0 : i - 1));
-const KIND = { shell: 0, trim: 1, dark: 2, light: 3, metal: 5, plastic: 6, glow: 7, cloth: 8, glove: 9, palm: 10, fur: 11 };
+const KIND = { shell: 0, trim: 1, dark: 2, light: 3, metal: 5, plastic: 6, glow: 7, cloth: 8, glove: 9, palm: 10, fur: 11, lava: 12 };
 
 export const SLEEVES = {
   astro: { glove: 0x23305a, palm: 0x4a5374, sleeve: 0xf3f1ea, plates: 'plastic', plate: 0xf3f1ea, rings: 0xff7a1f, puffy: true },
@@ -16,6 +16,10 @@ export const SLEEVES = {
   gnash: { glove: 0x23262d, palm: 0x14161b, sleeve: 0x3f6f8f, plates: 'cloth', plate: 0x3b404b, stripes: 0xff6a2b },
   bamboo: { glove: 0x24222a, palm: 0x8a6a70, sleeve: 0x3f8a56, plates: 'fur', plate: 0x34313b, fur: true, claws: 0x4a4048 },
   glitch: { glove: 0x1b1b24, palm: 0x101017, sleeve: 0x6a4bd8, plates: 'plastic', plate: 0xf0f0f7, puffy: true, rings: 0xff3f94 },
+  foxy: { glove: 0x3b2527, palm: 0x8a5a5c, strap: 0x2a1a1c, sleeve: 0x23252f, plates: 'fur', plate: 0x2a1a1c, fur: true, cloth: true, puffy: true, cuff: 0xc8f23c, claws: 0x1a1012, bands: [[0.2, 0xe8f0f6]] },
+  penguin: { glove: 0xfbfaf6, palm: 0xe6e8ee, sleeve: 0x2a3045, plates: 'cloth', plate: 0xfbfaf6, dress: true, cuff: 0xf7f5ee, buttons: 0xe9b248, watch: 0xe9b248 },
+  yeti: { glove: 0xd9412c, palm: 0xc2372a, sleeve: 0xc3d6ee, plates: 'fur', plate: 0xc3d6ee, fur: true, knit: true, cuff: 0x24365e, tips: 0x5b93c9, shaggy: 0x86aede, puffy: true },
+  inferno: { glove: 0x211d26, palm: 0x2a2430, sleeve: 0x211d26, plates: 'metal', plate: 0x3d3b45, lava: true, trims: 0xb87633, claws: 0x3a3440 },
 };
 
 const unpack = (text, Type) => new Type(Uint8Array.from(atob(text), (c) => c.charCodeAt(0)).buffer);
@@ -99,8 +103,10 @@ function buildArm(side, outfit) {
       out.weight.push(raw.weight[i * 4 + k] / 255);
     }
     const inside = n.y < -0.35 && !(joint >= 1 && joint <= 4);
-    out.part.push(inside ? KIND.palm : look.fur ? KIND.fur : KIND.glove);
-    tone.set(inside ? look.palm : look.glove).toArray(out.tone, out.tone.length);
+    /* Mittens without fingertips: everything past the first knuckle is bare. */
+    const bare = look.tips && which >= 0 && joint > start;
+    out.part.push(look.lava ? KIND.lava : inside || bare ? KIND.palm : look.knit ? KIND.cloth : look.fur ? KIND.fur : KIND.glove);
+    tone.set(bare ? look.tips : inside ? look.palm : look.glove).toArray(out.tone, out.tone.length);
     out.seam.push(across, along);
   }
   for (let i = 0; i < raw.index.length; i += 3) {
@@ -111,13 +117,14 @@ function buildArm(side, outfit) {
   const on = (joint, x, y, z, rx = 0, ry = 0, rz = 0, s = 1) => bind[joint].clone().multiply(place(x, y, z, rx, ry, rz, s));
   const plate = look.plate ?? 0;
   const lift = thick - 0.0016;
-  if (!look.fur && !look.spikes) {
+  if (look.dress) for (const [x, turn] of [[-0.011, 0.07], [0.004, 0], [0.019, -0.07]]) add(0, 'glove', pillow(0.0032, 0.0036, 0.038, 0.5), place(x, 0.0142 + lift, -0.045, 0.05, turn, 0), 0xc9ced9);
+  if (!look.fur && !look.spikes && !look.dress) {
     [[6, 0.0215], [11, 0.0215], [16, 0.0205], [21, 0.0185]].forEach(([joint, w]) => add(joint, look.plates, pillow(w, 0.0095, 0.021, 0.5), on(joint, 0, 0.0112 + lift, 0.001, -0.08), plate));
     [[6, 0.0148, 0.026], [11, 0.0152, 0.027], [16, 0.0142, 0.025], [21, 0.0126, 0.019]].forEach(([joint, w, d]) => add(joint, look.plates, pillow(w, 0.0062, d, 0.45), on(joint, 0, 0.0098 + lift, -0.0245, 0.05), plate));
     [[7, 0.0134, 0.0155], [12, 0.0138, 0.018], [17, 0.013, 0.0165], [22, 0.0116, 0.012]].forEach(([joint, w, d]) => add(joint, look.plates, pillow(w, 0.0056, d, 0.45), on(joint, 0, 0.0083 + lift, -0.013, 0.08), plate));
     add(2, look.plates, pillow(0.0165, 0.0072, 0.022, 0.45), on(2, 0, 0.0108 + lift, -0.012, 0.05), plate);
     add(0, look.plates, pillow(0.056, 0.0105, 0.041, 0.4), place(0.004, 0.0162 + lift, -0.052, 0.05, 0, -0.05), plate);
-    add(0, 'trim', pillow(0.036, 0.006, 0.022, 0.4), place(0.004, 0.0212 + lift, -0.053, 0.05, 0, -0.05));
+    add(0, look.lava ? 'metal' : 'trim', pillow(0.036, 0.006, 0.022, 0.4), place(0.004, 0.0212 + lift, -0.053, 0.05, 0, -0.05), look.trims ?? 0);
     if (look.band === 'light') add(0, 'light', pillow(0.02, 0.0035, 0.0045, 0.5), place(0.004, 0.0238 + lift, -0.053, 0.05, 0, -0.05));
     if (look.band === 'glow') add(0, 'glow', pillow(0.022, 0.0035, 0.006, 0.5), place(0.004, 0.0238 + lift, -0.053, 0.05, 0, -0.05), look.glow);
   }
@@ -136,7 +143,7 @@ function buildArm(side, outfit) {
   add(0, 'glove', flat(lathe([[0.0275 * r, 0.004], [0.0305 * r, 0.012], [0.0318 * r, 0.03], [0.031 * r, 0.05], [0.027 * r, 0.066]])), tubeZ, look.glove);
   add(0, 'dark', pillow(0.03, 0.008, 0.015, 0.4), place(-0.004, 0.0275 * r, 0.026));
   add(0, look.buckle ? 'metal' : 'trim', pillow(0.013, 0.0085, 0.0185, 0.35), place(0.012, 0.0285 * r, 0.026), look.buckle ?? 0);
-  add(0, 'palm', flat(lathe([[0.0325 * r, 0.018], [0.0342 * r, 0.02], [0.0342 * r, 0.032], [0.0325 * r, 0.034]])), tubeZ, look.palm);
+  add(0, 'palm', flat(lathe([[0.0325 * r, 0.018], [0.0342 * r, 0.02], [0.0342 * r, 0.032], [0.0325 * r, 0.034]])), tubeZ, look.strap ?? look.palm);
 
   const wide = look.wide ? 1.42 : 1;
   const profile = Array.from({ length: 22 }, (_, i) => {
@@ -153,13 +160,34 @@ function buildArm(side, outfit) {
   }
   sleeve.computeVertexNormals();
   const give = (at) => [0, 0.55 * (1 - Math.min(1, Math.max(0, (at.z - 0.04) / 0.075))) ** 1.4];
-  add(ELBOW, look.fur ? 'fur' : look.chain ? 'metal' : 'cloth', sleeve, tubeZ, look.sleeve, give);
+  add(ELBOW, look.lava ? 'lava' : look.fur && !look.cloth ? 'fur' : look.chain ? 'metal' : 'cloth', sleeve, tubeZ, look.sleeve, give);
   add(ELBOW, 'dark', flat(lathe([[0.03, 0.04], [0.033, 0.05], [0.036, 0.09]])), tubeZ, 0, give);
   add(ELBOW, look.cuff ? 'cloth' : 'dark', flat(lathe([[0.037 * r * wide, 0.043], [0.0405 * r * wide, 0.045], [0.041 * r * wide, 0.056], [0.0385 * r * wide, 0.06]])), tubeZ, cuffTone, give);
   if (look.trims) add(ELBOW, 'metal', flat(lathe([[0.0395 * r * wide, 0.06], [0.0415 * r * wide, 0.0615], [0.0415 * r * wide, 0.0655], [0.0395 * r * wide, 0.067]])), tubeZ, look.trims, give);
+  if (look.bands) for (const [z, color] of look.bands) add(ELBOW, 'cloth', flat(lathe([[0.0555, z], [0.0572, z + 0.002], [0.0572, z + 0.013], [0.0555, z + 0.015]])), tubeZ, color);
+  if (look.buttons) for (let i = 0; i < 3; i += 1) add(ELBOW, 'metal', pillow(0.0095, 0.005, 0.0095, 0.6), place(0.03, 0.026, 0.078 + i * 0.017, 0, 0, -0.75), look.buttons);
+  if (look.watch && side < 0) {
+    add(ELBOW, 'metal', flat(lathe([[0.0375, 0.026], [0.0405, 0.0275], [0.0405, 0.0385], [0.0375, 0.04]])), tubeZ, look.watch);
+    add(ELBOW, 'metal', new THREE.CylinderGeometry(0.0165, 0.0175, 0.008, 28), place(0.002, 0.0335, 0.033, 0, 0, -0.05), look.watch);
+    add(ELBOW, 'plastic', new THREE.CylinderGeometry(0.0135, 0.0135, 0.0016, 28), place(0.002, 0.038, 0.033, 0, 0, -0.05), 0x12304a);
+    for (const [w, d, spin] of [[0.0015, 0.0095, 0.6], [0.0018, 0.007, -1.1]]) add(ELBOW, 'plastic', pillow(w, 0.001, d, 0.4), place(0.002 + Math.sin(spin) * d * 0.45, 0.0393, 0.033 + Math.cos(spin) * d * 0.45, 0, spin, 0), 0xf3f8ff);
+  }
+  /* Long fur: rows of locks that point towards the hand. */
+  if (look.shaggy) for (let row = 0; row < 10; row += 1) {
+    for (let i = 0; i < 12; i += 1) {
+      const a = ((i + (row % 2) * 0.5) / 12) * Math.PI * 2 + Math.sin(row * 5 + i * 9) * 0.09;
+      const long = 0.05 + 0.013 * Math.sin(row * 7 + i * 3);
+      const lock = lathe([[0.003, -0.2], [0.0098, 0.05], [0.0098, 0.25], [0.0068, 0.52], [0.0032, 0.78], [0, 1]].map(([w, y]) => [w, y * long]), 8);
+      const p = lock.attributes.position;
+      for (let k = 0; k < p.count; k += 1) p.setXYZ(k, p.getX(k) * 0.75 + (Math.max(0, p.getY(k)) / long) ** 2 * 0.004, p.getY(k), p.getZ(k) * 1.1);
+      lock.computeVertexNormals();
+      const wide = 0.9 + 0.1 * Math.sin(row * 0.3);
+      add(ELBOW, 'fur', lock, place(Math.cos(a) * 0.0615 * wide, -0.004 + Math.sin(a) * 0.0445 * wide, 0.088 + row * 0.0205).multiply(new THREE.Matrix4().makeRotationZ(a)).multiply(new THREE.Matrix4().makeRotationX(-HALF)).multiply(new THREE.Matrix4().makeRotationZ(-0.24)), (row * 5 + i * 3) % 4 ? look.sleeve : look.shaggy);
+    }
+  }
   if (look.rings) for (const z of [0.07, 0.19]) add(ELBOW, 'plastic', flat(lathe([[0.049, z], [0.0535, z + 0.002], [0.0535, z + 0.01], [0.049, z + 0.012]])), tubeZ, look.rings);
   if (look.stripes) for (const z of [0.075, 0.088, 0.101]) add(ELBOW, 'metal', flat(lathe([[0.041 + z * 0.06, z], [0.0425 + z * 0.06, z + 0.001], [0.0425 + z * 0.06, z + 0.005], [0.041 + z * 0.06, z + 0.006]])), tubeZ, look.stripes);
-  if (!look.fur && !look.spikes && !look.wraps && !look.slats) {
+  if (!look.fur && !look.spikes && !look.wraps && !look.slats && !look.dress) {
     for (const z of [0.098, 0.186]) {
       const size = (0.0365 + Math.sin(Math.min(1, ((z - 0.047) / (FORE - 0.02)) * 1.25) * Math.PI * 0.62) * 0.0125) * r * (1 + (wide - 1) * (1 - z / FORE) ** 2);
       add(ELBOW, 'dark', flat(lathe([[size - 0.002, z], [size + 0.0018, z + 0.0012], [size + 0.0018, z + 0.0125], [size - 0.002, z + 0.014]])), tubeZ);
@@ -171,13 +199,13 @@ function buildArm(side, outfit) {
   if (look.fringe) for (let i = 0; i < 12; i += 1) add(ELBOW, 'cloth', pillow(0.0035, 0.03, 0.006, 0.4), place(0.052 + Math.sin(i * 2) * 0.001, -0.02, 0.07 + i * 0.0145, 0, 0, 0.35 + Math.sin(i * 3.1) * 0.12), look.fringe);
   if (look.spikes) for (let i = 0; i < 5; i += 1) add(ELBOW, 'plastic', new THREE.ConeGeometry(0.012, 0.03, 4), place(0, 0.05, 0.07 + i * 0.04, 0.2, 0.785), look.spikes);
   if (look.slats) for (let i = 0; i < 6; i += 1) add(ELBOW, 'metal', pillow(0.074, 0.009, 0.03, 0.35), place(0, 0.044 + i * 0.0011, 0.076 + i * 0.026, -0.14), i % 2 ? plate : 0x2b2024);
-  else if (!look.fur && !look.spikes && !look.wide && !look.puffy && !look.wraps) {
+  else if (!look.fur && !look.spikes && !look.wide && !look.puffy && !look.wraps && !look.dress) {
     add(ELBOW, look.plates, pillow(0.074, 0.019, 0.125, 0.38), place(0, 0.044, 0.142, -0.03), plate);
-    add(ELBOW, 'trim', pillow(0.05, 0.007, 0.082, 0.34), place(0, 0.0535, 0.14, -0.03));
+    add(ELBOW, look.lava ? 'metal' : 'trim', pillow(0.05, 0.007, 0.082, 0.34), place(0, 0.0535, 0.14, -0.03), look.trims ?? 0);
     if (look.band === 'light') for (const x of [-0.014, 0.014]) add(ELBOW, 'light', pillow(0.0045, 0.004, 0.06, 0.4), place(x, 0.0567, 0.14, -0.03));
     if (look.band === 'glow') add(ELBOW, 'glow', pillow(0.03, 0.004, 0.012, 0.4), place(0, 0.0567, 0.14, -0.03), look.glow);
   }
-  add(SHOULDER, look.fur ? 'fur' : 'cloth', flat(lathe(Array.from({ length: 16 }, (_, i) => [(0.046 + i * 0.0011 + Math.sin(i * 1.9) * 0.0014) * r, -0.03 + (i / 15) * (UPPER + 0.03)]), 24)), tubeZ, look.sleeve);
+  add(SHOULDER, look.lava ? 'lava' : look.fur && !look.cloth ? 'fur' : 'cloth', flat(lathe(Array.from({ length: 16 }, (_, i) => [(0.046 + i * 0.0011 + Math.sin(i * 1.9) * 0.0014) * r, -0.03 + (i / 15) * (UPPER + 0.03)]), 24)), tubeZ, look.sleeve);
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(out.position, 3));
@@ -231,6 +259,13 @@ function armMaterial(uniforms) {
         else if (kind == 11) {
           float hair = mix(sn(vec3(at.x * 900.0, at.y * 900.0, at.z * 130.0)) * 0.6 + sn(vec3(at.x * 1900.0, at.y * 1900.0, at.z * 260.0)) * 0.4, 0.5, smoothstep(0.4, 1.4, length(fwidth(at)) * 900.0));
           skinColor = vTone * (0.5 + 0.85 * hair) * (0.85 + 0.35 * sn(at * 38.0)); skinRough = 0.95; skinHigh = hair;
+        }
+        else if (kind == 12) {
+          /* Obsidian with lava in the cracks. A crack runs where the two nearest stones are equally far away. */
+          vec3 stone = cells(at * 34.0 + sn(at * 18.0) * 0.5); float crackAt = stone.y - stone.x; float who = stone.z;
+          float hot = smoothstep(0.35, 0.6, sn(at * 26.0)); float soft = fwidth(crackAt); float glowing = (1.0 - smoothstep(0.02, 0.1 + soft, crackAt)) * (0.3 + 0.7 * hot);
+          skinColor = mix(vec3(0.012, 0.01, 0.015), vec3(0.05, 0.042, 0.062), who) * (0.8 + 0.5 * grime); skinRough = 0.3 + 0.25 * grime; skinHigh = smoothstep(0.0, 0.2, crackAt) + who * 0.4;
+          skinGlow = mix(vec3(1.0, 0.075, 0.008), vec3(1.0, 0.5, 0.1), glowing) * glowing * (1.7 + 0.5 * sin(skinTime * 1.7 - at.z * 22.0));
         }
         else { skinColor = vTone * (kind == 5 ? 0.82 + 0.22 * grime : 0.95 + 0.06 * grime); skinRough = kind == 5 ? 0.24 + 0.16 * grime : 0.3; skinMetal = kind == 5 ? 1.0 : 0.0; }
         diffuseColor.rgb = skinColor;`)
